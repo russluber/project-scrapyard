@@ -578,6 +578,7 @@ fighter_id,details_url,name,height_in,weight_lb,reach_in,stance,dob
 20bccc9bb4ceb23e,http://ufcstats.com/fighter-details/20bccc9bb4ceb23e,Melquizael Costa,70,145,71,Southpaw,1996-09-14
 20bd6c3e03c46ee6,http://ufcstats.com/fighter-details/20bd6c3e03c46ee6,Townsend Saunders,65,170,NA,Orthodox,NA
 20d37922ba85e6fc,http://ufcstats.com/fighter-details/20d37922ba85e6fc,Artur Minev,69,155,69,Orthodox,2003-09-27
+20e04625a5395a06,http://ufcstats.com/fighter-details/20e04625a5395a06,Lucas Armand,NA,264,NA,NA,1995-10-26
 20e403a1acfef130,http://ufcstats.com/fighter-details/20e403a1acfef130,Valentijn Overeem,75,230,NA,Orthodox,1976-08-17
 20ec0061400178ca,http://ufcstats.com/fighter-details/20ec0061400178ca,Roberto Traven,75,227,NA,Orthodox,1968-09-16
 210935fd21670f6d,http://ufcstats.com/fighter-details/210935fd21670f6d,Rich Attonito,70,170,72,Orthodox,1977-06-16
@@ -1634,6 +1635,7 @@ fighter_id,details_url,name,height_in,weight_lb,reach_in,stance,dob
 59c6d5af765df641,http://ufcstats.com/fighter-details/59c6d5af765df641,Everett Sims,77,260,77,Southpaw,1988-09-04
 59d36ddfcb27b7dc,http://ufcstats.com/fighter-details/59d36ddfcb27b7dc,Gilbert Jimenez,NA,155,NA,NA,NA
 59e52d56bab2b1ee,http://ufcstats.com/fighter-details/59e52d56bab2b1ee,Michael Imperato,67,135,66,Switch,1989-09-01
+5a229cbd9cdd28ca,http://ufcstats.com/fighter-details/5a229cbd9cdd28ca,Roberto Soldic,NA,170,NA,NA,1995-01-25
 5a4913108a3b9190,http://ufcstats.com/fighter-details/5a4913108a3b9190,Lv Zhenhong,68,145,67,Switch,1993-06-25
 5a558ba1ff5e9121,http://ufcstats.com/fighter-details/5a558ba1ff5e9121,Darrill Schoonover,74,220,NA,Orthodox,1985-07-18
 5a6e4d2f0c76a242,http://ufcstats.com/fighter-details/5a6e4d2f0c76a242,Manuel Rodriguez,69,170,NA,Orthodox,1985-04-25
@@ -1911,6 +1913,7 @@ fighter_id,details_url,name,height_in,weight_lb,reach_in,stance,dob
 6a311920edd73c85,http://ufcstats.com/fighter-details/6a311920edd73c85,Max Gimenis,74,256,75,Orthodox,1993-04-14
 6a6c4709ebc5499a,http://ufcstats.com/fighter-details/6a6c4709ebc5499a,Kaushik Saikumar,70,135,71,Orthodox,1997-12-11
 6a740daf1b279661,http://ufcstats.com/fighter-details/6a740daf1b279661,Maycee Barber,65,125,65,Switch,1998-05-18
+6a85d319e47d7c8e,http://ufcstats.com/fighter-details/6a85d319e47d7c8e,Christian Natividad,64,125,67,Orthodox,1996-12-07
 6a8928652fc01bee,http://ufcstats.com/fighter-details/6a8928652fc01bee,Brandon Jenkins,72,155,71,Switch,1991-09-30
 6a8a06b542e1516d,http://ufcstats.com/fighter-details/6a8a06b542e1516d,Michiyoshi Ohara,70,205,NA,Orthodox,1967-11-15
 6a92caba39b64752,http://ufcstats.com/fighter-details/6a92caba39b64752,Terry Martin,68,185,71,Orthodox,1980-10-10
@@ -2673,6 +2676,7 @@ fighter_id,details_url,name,height_in,weight_lb,reach_in,stance,dob
 93c9897f0f9f5dab,http://ufcstats.com/fighter-details/93c9897f0f9f5dab,Kelly Velasco,69,135,NA,Orthodox,1995-05-21
 93ce4ac89e3d7652,http://ufcstats.com/fighter-details/93ce4ac89e3d7652,Luke Cummo,72,170,74,Orthodox,1980-04-27
 93e4754d0984c82f,http://ufcstats.com/fighter-details/93e4754d0984c82f,Lucas Stark,NA,155,NA,NA,NA
+93f9c19ae41d2a97,http://ufcstats.com/fighter-details/93f9c19ae41d2a97,Pavel Andrusca,67,145,66,Orthodox,2002-05-08
 93fe7332d16c6ad9,http://ufcstats.com/fighter-details/93fe7332d16c6ad9,Tom Aaron,NA,155,NA,NA,1978-07-13
 94070f6544c4b2a5,http://ufcstats.com/fighter-details/94070f6544c4b2a5,Rodrigo Ruas,70,185,NA,Orthodox,1977-10-06
 94426bb170c88115,http://ufcstats.com/fighter-details/94426bb170c88115,Sodiq Yusuff,69,155,71,Orthodox,1993-05-19
@@ -4393,6 +4397,7 @@ f2c934689243fe4e,http://ufcstats.com/fighter-details/f2c934689243fe4e,Eddy Milli
 f2da98858f61ca78,http://ufcstats.com/fighter-details/f2da98858f61ca78,Alivia Bierley,NA,135,NA,NA,1996-09-20
 f2f140ce7532e327,http://ufcstats.com/fighter-details/f2f140ce7532e327,Gabriel Santos,69,145,70,Orthodox,1996-11-28
 f300763147320d12,http://ufcstats.com/fighter-details/f300763147320d12,Liliya Shakirova,64,125,65,Orthodox,1991-10-24
+f302d3b66e72792e,http://ufcstats.com/fighter-details/f302d3b66e72792e,Ednilson Santos,NA,155,NA,Orthodox,1992-03-07
 f304aff405c4a8fa,http://ufcstats.com/fighter-details/f304aff405c4a8fa,Brian Rogers,71,185,NA,NA,1984-02-15
 f3155a94ca420126,http://ufcstats.com/fighter-details/f3155a94ca420126,Tokimitsu Ishizawa,72,185,NA,Orthodox,1968-08-05
 f31c0905045fa100,http://ufcstats.com/fighter-details/f31c0905045fa100,Eduardo Pamplona,71,170,NA,NA,1973-02-20
