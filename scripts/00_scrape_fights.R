@@ -167,8 +167,26 @@ parse_one_fight <- function(path) {
   tbl_nodes <- html_nodes(doc, "table")
   if (length(tbl_nodes) < 1) stop("No <table> nodes found")
 
-  tbl_list <- html_table(tbl_nodes[1], trim = TRUE, fill = TRUE)
-  if (length(tbl_list) == 0 || nrow(tbl_list[[1]]) == 0) stop("First table empty")
+  summary_cells <- tbl_nodes[1] %>%
+    html_element("tbody tr") %>%
+    html_elements("td")
+  summary_keys <- c(
+    "Fighter", "KD", "Sig_Strike", "Sig_Strike_Percent", "Total_Strikes",
+    "TD", "TD_Percent", "Sub_Attempts", "Rev", "Ctrl"
+  )
+  if (length(summary_cells) != length(summary_keys)) {
+    stop("Unexpected number of columns in first fight table")
+  }
+
+  # Each cell contains a separate paragraph for each fighter. Read the
+  # paragraphs directly because the spacing between them varies by page.
+  summary_values <- map(summary_cells, function(cell) {
+    cell %>% html_elements("p.b-fight-details__table-text") %>%
+      html_text2() %>% squish_na()
+  })
+  if (any(lengths(summary_values) != 2L)) {
+    stop("Expected two fighter values in every summary table cell")
+  }
 
   # Fighter ids from the first column's profile links (with fallbacks).
   fighter_anchors <- tbl_nodes[1] %>%
@@ -188,19 +206,12 @@ parse_one_fight <- function(path) {
   })
   fighter_ids <- c(fighter_ids, NA_character_, NA_character_)[1:2]
 
-  # The summary table holds both fighters' values per stat, separated by
-  # 2+ spaces. Reshape long -> split the two fighters -> wide, then split
-  # the "landed of attempts" fields.
-  summary_data <- bind_rows(tbl_list) %>%
-    as_tibble() %>%
-    rename(
-      "Fighter" = 1, "KD" = 2, "Sig_Strike" = 3, "Sig_Strike_Percent" = 4,
-      "Total_Strikes" = 5, "TD" = 6, "TD_Percent" = 7, "Sub_Attempts" = 8,
-      "Rev" = 9, "Ctrl" = 10
-    ) %>%
-    pivot_longer(cols = everything(), names_to = "key", values_to = "value") %>%
-    separate(value, into = c("fighter_1", "fighter_2"), sep = "\\s{2,}", extra = "merge", fill = "right") %>%
-    mutate(across(everything(), squish_na)) %>%
+  # Create the same one-row-per-fight schema used by existing raw CSVs.
+  summary_data <- tibble(
+    key = summary_keys,
+    fighter_1 = map_chr(summary_values, 1),
+    fighter_2 = map_chr(summary_values, 2)
+  ) %>%
     pivot_wider(names_from = key, values_from = c(fighter_1, fighter_2)) %>%
     separate(fighter_1_Sig_Strike, into = c("fighter_1_Sig_Strike_Landed", "fighter_1_Sig_Strike_Attempts"), sep = " of ", extra = "merge") %>%
     separate(fighter_2_Sig_Strike, into = c("fighter_2_Sig_Strike_Landed", "fighter_2_Sig_Strike_Attempts"), sep = " of ", extra = "merge") %>%
@@ -225,7 +236,7 @@ parse_one_fight <- function(path) {
     html_text()
   fight_details <- tibble(value = details_vals) %>%
     mutate(value = str_squish(value)) %>%
-    separate(value, into = c("feature", "value"), sep = ":", extra = "merge") %>%
+    separate(value, into = c("feature", "value"), sep = ":", extra = "merge", fill = "right") %>%
     mutate(value = str_trim(value)) %>%
     replace_na(list(value = "")) %>%
     filter(value != "") %>%
@@ -434,10 +445,22 @@ message("Fight pages to parse: ", nrow(fight_parse_queue))
 
 fight_parsed <- parse_fights_safely(fight_parse_queue$path)
 
-if (nrow(fight_parsed$errors) > 0) {
-  out_errs <- bind_rows(read_csv_if_exists(ERR_FIGHTS), fight_parsed$errors) %>%
-    distinct(fight_id, .keep_all = TRUE)
+message("Fight pages parsed : ", nrow(fight_parsed$parsed))
+message("Fight parse failures: ", nrow(fight_parsed$errors))
+
+# Replace the error status of every page just retried, clearing resolved
+# failures and retaining errors for pages outside the current queue.
+prior_errors <- read_csv_if_exists(ERR_FIGHTS)
+if (nrow(prior_errors) > 0) {
+  prior_errors <- prior_errors %>% filter(!(fight_id %in% fight_parse_queue$fight_id))
+}
+out_errs <- bind_rows(fight_parsed$errors, prior_errors) %>%
+  distinct(fight_id, .keep_all = TRUE)
+if (nrow(out_errs) > 0) {
   write_csv(out_errs, ERR_FIGHTS)
+  message("Fight parse errors remain in ", ERR_FIGHTS, " (", nrow(out_errs), " fights)")
+} else if (file.exists(ERR_FIGHTS)) {
+  file.remove(ERR_FIGHTS)
 }
 
 new_fight_raw <- fight_parsed$parsed
