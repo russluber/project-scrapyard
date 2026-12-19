@@ -270,8 +270,9 @@ is_challenge_html <- function(html) {
 # clears, or NULL on timeout. Polls the DOM rather than sleeping a fixed
 # amount, so it's as fast as the challenge allows.
 render_page <- function(session, url, max_wait = 30, poll = 1.0) {
-  session$Page$navigate(url)
-  try(session$Page$loadEventFired(timeout = max_wait * 1000), silent = TRUE)
+  # go_to() registers the load-event listener before navigation, avoiding
+  # missed events on fast-loading pages. Chromote expects seconds.
+  session$go_to(url, timeout_ = max_wait)
 
   deadline <- Sys.time() + max_wait
   repeat {
