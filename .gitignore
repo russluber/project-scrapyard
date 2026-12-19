@@ -30,7 +30,6 @@ data/model/**
 .Rhistory
 .RData
 .RDataTmp*
-.Rprofile
 *.Rproj
 
 # === Toolchains (cmdstanr) ===
@@ -42,7 +41,12 @@ cmdstan-*/
 .DS_Store
 Thumbs.db
 
+# === Personal notes ===
+/notes/
+
 # === Reports: keep only finals ===
 reports/**
 !reports/final/**
 
+
+/.quarto/

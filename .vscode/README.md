@@ -1,0 +1,27 @@
+# Development in VS Code
+
+Open the project root in VS Code and install the recommended R and Quarto extensions when prompted. The environment was initialized using R 4.5.3, Rtools45 (Windows), Quarto 1.7.32 and CmdStan 2.38.0.
+
+## R packages
+
+Scrapyard uses [renv](https://rstudio.github.io/renv/) for its isolated R package library and lockfile, with [pak](https://pak.r-lib.org/) as the package installer. The root `DESCRIPTION` declares direct dependencies and `renv.lock` records their resolved versions (including transitive dependencies).
+
+Open an R terminal using **R: Create R terminal** in VS Code. The project's `.Rprofile` activates renv automatically. Restore the recorded environment when first cloning the repository or after pulling dependency changes.
+
+```r
+renv::restore()
+renv::status()
+```
+
+To add a package, run `pak::pkg_install("package-name", upgrade = FALSE)`, add the package to `Imports` in `DESCRIPTION`, and run `renv::snapshot()` after verifying the change. Commit the manifest and updated lockfile together.
+
+CmdStan and the R compiler toolchain are installed separately from the R packages. Check them with `cmdstanr::cmdstan_path()` and `cmdstanr::check_cmdstan_toolchain()`. On Windows, use the Rtools version matching your R installation.
+
+## Scripts and notebooks
+
+- Use **Ctrl+Enter** to run selected R code in the interactive R terminal.
+- Use Quarto (`.qmd`) for new exploratory notebooks and reports. The Quarto extension provides commands for running R code cells and rendering an HTML or PDF preview.
+- Existing R Markdown (`.Rmd`) documents can also be edited and rendered. Run `quarto preview eda/eda.Rmd` from the project root.
+- Render individual documents to keep exploratory and report workflows independent. Quarto runs their R code with the project root as the execution directory.
+
+The R terminal, `Rscript` and Quarto all use the project-local package environment when launched from the project root.

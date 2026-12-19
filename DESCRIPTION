@@ -1,0 +1,48 @@
+Package: projectScrapyard
+Type: Project
+Title: Project Scrapyard
+Version: 0.1.0
+Description: Collect and analyze UFC fight statistics.
+Depends:
+    R (>= 4.5.0)
+Imports:
+    bayesplot,
+    brms,
+    broom,
+    car,
+    chromote,
+    cmdstanr,
+    DiagrammeR,
+    DiagrammeRsvg,
+    dplyr,
+    forcats,
+    ggplot2,
+    here,
+    jgd,
+    kableExtra,
+    knitr,
+    languageserver (>= 0.3.20),
+    lintr,
+    loo,
+    lubridate,
+    pak,
+    patchwork,
+    posterior,
+    pROC,
+    purrr,
+    readr,
+    renv,
+    rmarkdown,
+    roxygen2,
+    rsvg,
+    rvest,
+    scales,
+    stringr,
+    styler,
+    survival,
+    survminer,
+    tibble,
+    tidybayes,
+    tidyr,
+    tidyverse,
+    xml2
