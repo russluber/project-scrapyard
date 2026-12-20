@@ -46,6 +46,7 @@ Thumbs.db
 
 # === Personal notes ===
 /notes/
+/.claude/
 
 # === Reports: keep only finals ===
 reports/**

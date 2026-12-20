@@ -88,6 +88,11 @@ Both scrapers are **cache-first and idempotent**:
 - Raw HTML is cached under `cache/` (events, fights, fighters).
 - A per-page **manifest** in `data/raw/*_manifest.csv` records each page's
   URL, cache path, and fetch/parse status.
+- Cache paths in manifests, raw fight records, and parse-error logs are
+  relative to the repository (for example, `cache/fights/<fight_id>.html`).
+  The scrapers resolve them from the project root at runtime and migrate
+  older absolute paths using the page IDs when refreshing the data.
+  Logged errors redact absolute Windows and home-directory paths.
 - On a rerun, only pages that are **missing or previously failed** are
   fetched, and only pages that are **new or were just refetched** are
   re-parsed.
@@ -128,9 +133,10 @@ cached HTML contains no statistics tables. These fights contribute no rows
 to either clean file. The scrape records their IDs in
 `data/raw/parse_errors_fights.csv`. Recorded zeros represent observed
 counts. Unavailable round control times are stored as `NA`.
-In this snapshot 448 fighter-rounds lack a control time. Two included
-fights (`abf5f4d6f777cf7b` and `16523b1bec3cd7b0`) already lacked an
-event date in the enriched snapshot and will drop out of date-filtered analyses.
+In this snapshot 448 fighter-rounds lack a control time. Migrating the
+manifests to repository-relative paths recovered the event metadata for two
+previously undated fights (`abf5f4d6f777cf7b` and `16523b1bec3cd7b0`).
+All included fights now have event dates.
 
 The cleaner compares published fight totals with sums across rounds and
 checks the target and position breakdowns at both levels. Differences with
@@ -144,5 +150,6 @@ the published counts.
 - `striking_accuracy/make_data.R` standardizes all four performance
   differentials (significant strikes, knockdowns, takedowns, control time)
   with `scale()`, so RQ1 coefficients are per-1-SD.
-- The full model fit can exceed GitHub's file-size limit; it is also
-  hosted externally (see `models/fits/README.md`).
+- Fitted model objects are generated and stored locally because they can
+  embed machine-specific file paths and may exceed GitHub's file-size
+  limit. See `models/fits/README.md`.

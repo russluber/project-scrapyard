@@ -137,8 +137,9 @@ empty_fighter_row <- function(fighter_id, details_url) {
 
 # Parse one cached fighter profile into a one-row tibble.
 parse_fighter_file <- function(fighter_id, details_url, path) {
-  if (!file.exists(path)) return(empty_fighter_row(fighter_id, details_url))
-  doc <- try(read_html(path), silent = TRUE)
+  file <- here::here(path)
+  if (!file.exists(file)) return(empty_fighter_row(fighter_id, details_url))
+  doc <- try(read_html(file), silent = TRUE)
   if (inherits(doc, "try-error")) return(empty_fighter_row(fighter_id, details_url))
 
   info <- extract_info_map(doc)
@@ -167,7 +168,7 @@ parse_fighters_safely <- function(df) {
   parsed <- compact(map(res, "result"))
   errs <- tibble(
     fighter_id = df$fighter_id, details_url = df$url, path = df$path,
-    error = map_chr(map(res, "error"), ~ if (is.null(.x)) NA_character_ else conditionMessage(.x))
+    error = map_chr(map(res, "error"), ~ if (is.null(.x)) NA_character_ else redact_local_paths(conditionMessage(.x)))
   ) %>%
     filter(!is.na(error))
 
@@ -213,7 +214,7 @@ message("Scanning fighter directory pages (a-z)...")
 
 fighters_tbl <- map_dfr(LETTERS_TO_SCRAPE, ~ get_fighters_from_letter(.x, session)) %>%
   mutate(fighter_id = id_from_url(url, "fighter"),
-         path = file.path(CACHE_DIR, paste0(fighter_id, ".html"))) %>%
+         path = cache_page_path("fighters", fighter_id)) %>%
   filter(!is.na(fighter_id), nzchar(fighter_id)) %>%
   distinct(fighter_id, .keep_all = TRUE)
 
@@ -262,7 +263,7 @@ already_parsed <- if ("fighter_id" %in% names(existing_out)) unique(existing_out
 refetched_ids <- if (nrow(fetches) > 0) fetches$fighter_id[fetches$fetch_ok %in% TRUE] else character()
 
 parse_queue <- manifest %>%
-  filter(file.exists(path)) %>%
+  filter(file.exists(here::here(path))) %>%
   filter(!(fighter_id %in% already_parsed) | fighter_id %in% refetched_ids) %>%
   distinct(fighter_id, .keep_all = TRUE)
 
@@ -271,7 +272,8 @@ message("Need to parse    : ", nrow(parse_queue))
 parsed_res <- parse_fighters_safely(parse_queue)
 
 if (nrow(parsed_res$errors) > 0) {
-  out_errs <- bind_rows(read_csv_if_exists(ERR_CSV), parsed_res$errors) %>%
+  out_errs <- bind_rows(parsed_res$errors, read_csv_if_exists(ERR_CSV)) %>%
+    mutate(path = cache_page_path("fighters", fighter_id), error = redact_local_paths(error)) %>%
     distinct(fighter_id, .keep_all = TRUE)
   write_csv(out_errs, ERR_CSV)
 } else if (file.exists(ERR_CSV)) {
@@ -292,5 +294,5 @@ manifest <- mark_parsed(manifest, new_rows[["fighter_id"]], "fighter_id")
 write_csv(manifest, MANIFEST)
 
 message("Done (01_scrape_fighters).")
-message("  Fighters table : ", OUT_CSV, " (", nrow(out), " fighters)")
+message("  Fighters table : data/raw/", basename(OUT_CSV), " (", nrow(out), " fighters)")
 }

@@ -63,6 +63,9 @@ validation results used to construct the clean datasets.
 
 Additional local files under `raw/` support incremental scraping and
 debugging. They are git-ignored and are regenerated as needed.
+Paths in the raw data and scrape manifests are relative to the project root,
+such as `cache/fights/<fight_id>.html`. They can be resolved with
+`here::here(source_path)` in R.
 
 | File | Purpose |
 |---|---|
@@ -111,8 +114,10 @@ through UFC 335 (Oliveira vs. Lopes).
 - Twenty-one historical cached fight pages contain no statistics tables
   and contribute no rows to the clean datasets. Their IDs appear in the
   local `raw/parse_errors_fights.csv` file.
-- Two included fights lack event dates (`abf5f4d6f777cf7b` and
-  `16523b1bec3cd7b0`). Date-based filtering can exclude these records.
+- Two fights previously lacked event dates (`abf5f4d6f777cf7b` and
+  `16523b1bec3cd7b0`). Migrating the manifests to repository-relative paths
+  recovered their event metadata from the current cache. Both belong to
+  UFC – Road to UFC 4.6, August 22, 2025. All included fights now have dates.
 - Control time is unavailable for 448 fighter-rounds and is stored as
   `NA` in the round dataset. The fight dataset retains the existing
   fight-level convention of converting certain missing control-time tokens

@@ -91,7 +91,7 @@ extract_fight_urls <- function(doc) {
 
 # Parse one cached event page into (event metadata row, fight-map rows).
 parse_event_file <- function(event_id, event_url, path) {
-  doc <- read_html(path)
+  doc <- read_html(here::here(path))
   date_raw <- extract_event_date(doc)
   date_parsed <- suppressWarnings(mdy(date_raw))
 
@@ -147,6 +147,9 @@ STAT_COLS <- c(
 CLOCK_COLS <- c("time", "fighter_1_Ctrl", "fighter_2_Ctrl")
 
 coerce_fight_schema <- function(df) {
+  if ("fight_id" %in% names(df)) {
+    df$source_path <- cache_page_path("fights", df$fight_id)
+  }
   df %>%
     mutate(
       across(any_of(STAT_COLS), ~ {
@@ -162,7 +165,7 @@ coerce_fight_schema <- function(df) {
 # Parse one cached fight page into a one-row tibble of fight stats.
 parse_one_fight <- function(path) {
   fight_id <- id_from_path(path)
-  doc <- read_html(path)
+  doc <- read_html(here::here(path))
 
   tbl_nodes <- html_nodes(doc, "table")
   if (length(tbl_nodes) < 1) stop("No <table> nodes found")
@@ -285,7 +288,7 @@ parse_fights_safely <- function(paths) {
   errs <- tibble(
     path = paths,
     fight_id = id_from_path(paths),
-    error = map_chr(map(res, "error"), ~ if (is.null(.x)) NA_character_ else conditionMessage(.x))
+    error = map_chr(map(res, "error"), ~ if (is.null(.x)) NA_character_ else redact_local_paths(conditionMessage(.x)))
   ) %>%
     filter(!is.na(error))
 
@@ -334,7 +337,7 @@ event_manifest_old <- read_csv_if_exists(EVENT_MANIFEST) %>% coerce_manifest("ev
 event_manifest_new <- tibble(event_id = id_from_url(cards, "event"), url = cards) %>%
   filter(!is.na(event_id), nzchar(event_id)) %>%
   distinct(event_id, .keep_all = TRUE) %>%
-  mutate(path = file.path(EVENT_CACHE, paste0(event_id, ".html")))
+  mutate(path = cache_page_path("events", event_id))
 event_manifest_new <- bind_cols(event_manifest_new, seed_status_cols(nrow(event_manifest_new)))
 
 event_manifest <- merge_manifests(event_manifest_old, event_manifest_new, "event_id") %>%
@@ -364,7 +367,7 @@ write_csv(event_manifest, EVENT_MANIFEST)
 # ===================================================================
 message("Parsing cached event cards...")
 
-cached_events <- event_manifest %>% filter(file.exists(path)) %>% distinct(event_id, .keep_all = TRUE)
+cached_events <- event_manifest %>% filter(file.exists(here::here(path))) %>% distinct(event_id, .keep_all = TRUE)
 
 event_parse_res <- map(seq_len(nrow(cached_events)), function(i) {
   tryCatch(
@@ -372,7 +375,7 @@ event_parse_res <- map(seq_len(nrow(cached_events)), function(i) {
     error = function(e) list(
       event_row = NULL, map_row = NULL,
       error = tibble(event_id = cached_events$event_id[i], url = cached_events$url[i],
-                     path = cached_events$path[i], error = conditionMessage(e))
+                     path = cached_events$path[i], error = redact_local_paths(conditionMessage(e)))
     )
   )
 })
@@ -403,7 +406,7 @@ fight_manifest_old <- read_csv_if_exists(FIGHT_MANIFEST) %>% coerce_manifest("fi
 fight_manifest_new <- map_tbl %>%
   transmute(fight_id = as.character(fight_id), url = as.character(fight_url),
             event_id = as.character(event_id),
-            path = file.path(FIGHT_CACHE, paste0(fight_id, ".html"))) %>%
+            path = cache_page_path("fights", fight_id)) %>%
   distinct(fight_id, .keep_all = TRUE)
 fight_manifest_new <- bind_cols(fight_manifest_new, seed_status_cols(nrow(fight_manifest_new)))
 
@@ -433,12 +436,16 @@ write_csv(fight_manifest, FIGHT_MANIFEST)
 # ===================================================================
 # 4) Parse new/refetched fight pages -> raw fight data
 # ===================================================================
-existing_fight_raw <- read_csv_if_exists(OUT_FIGHTS_RAW) %>% coerce_fight_schema()
+existing_fight_raw <- read_csv_if_exists(
+  OUT_FIGHTS_RAW,
+  col_types = cols(time = col_character(), fighter_1_Ctrl = col_character(),
+                   fighter_2_Ctrl = col_character())
+) %>% coerce_fight_schema()
 already_parsed <- if ("fight_id" %in% names(existing_fight_raw)) unique(existing_fight_raw$fight_id) else character()
 refetched_ids <- if (nrow(fight_fetches) > 0) fight_fetches$fight_id[fight_fetches$fetch_ok %in% TRUE] else character()
 
 fight_parse_queue <- fight_manifest %>%
-  filter(file.exists(path)) %>%
+  filter(file.exists(here::here(path))) %>%
   filter(!(fight_id %in% already_parsed) | fight_id %in% refetched_ids)
 
 message("Fight pages to parse: ", nrow(fight_parse_queue))
@@ -452,13 +459,15 @@ message("Fight parse failures: ", nrow(fight_parsed$errors))
 # failures and retaining errors for pages outside the current queue.
 prior_errors <- read_csv_if_exists(ERR_FIGHTS)
 if (nrow(prior_errors) > 0) {
-  prior_errors <- prior_errors %>% filter(!(fight_id %in% fight_parse_queue$fight_id))
+  prior_errors <- prior_errors %>%
+    filter(!(fight_id %in% fight_parse_queue$fight_id)) %>%
+    mutate(path = cache_page_path("fights", fight_id), error = redact_local_paths(error))
 }
 out_errs <- bind_rows(fight_parsed$errors, prior_errors) %>%
   distinct(fight_id, .keep_all = TRUE)
 if (nrow(out_errs) > 0) {
   write_csv(out_errs, ERR_FIGHTS)
-  message("Fight parse errors remain in ", ERR_FIGHTS, " (", nrow(out_errs), " fights)")
+  message("Fight parse errors remain in data/raw/", basename(ERR_FIGHTS), " (", nrow(out_errs), " fights)")
 } else if (file.exists(ERR_FIGHTS)) {
   file.remove(ERR_FIGHTS)
 }
@@ -504,6 +513,6 @@ fight_enriched <- if (nrow(fight_raw_all) == 0 || !"fight_id" %in% names(fight_r
 write_csv(fight_enriched, OUT_ENRICHED)
 
 message("Done (00_scrape_fights).")
-message("  Fight raw      : ", OUT_FIGHTS_RAW)
-message("  Fight enriched : ", OUT_ENRICHED)
+message("  Fight raw      : data/raw/", basename(OUT_FIGHTS_RAW))
+message("  Fight enriched : data/raw/", basename(OUT_ENRICHED))
 }

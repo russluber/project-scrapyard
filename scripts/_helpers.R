@@ -49,6 +49,24 @@ id_from_url <- function(u, kind) {
 # Recover an id from a cached file path like "cache/fights/<id>.html".
 id_from_path <- function(path) sub("\\.html$", "", basename(path), ignore.case = TRUE)
 
+# Persist cache locations relative to the project. IDs also let us repair
+# older manifests that point to a different checkout of the repository.
+cache_page_path <- function(kind, ids) {
+  stopifnot(all(grepl("^[[:xdigit:]]{16}$", ids)))
+  file.path("cache", kind, paste0(ids, ".html", recycle0 = TRUE))
+}
+
+# Exception messages can include paths produced by the filesystem or browser.
+# The manifest/error row already identifies the affected page.
+redact_local_paths <- function(x) {
+  str_replace_all(
+    x,
+    regex("(?<![[:alnum:]])(?:[a-z]:[/\\\\]+|/(?:Users|home)/)[^'\"<>\\r\\n]*",
+          ignore_case = TRUE),
+    "[local path]"
+  )
+}
+
 # Write raw bytes to disk, creating the parent dir if needed.
 save_bin <- function(raw, path) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
@@ -77,7 +95,7 @@ read_csv_if_exists <- function(path, col_types = NULL) {
 # Ensure a data frame has all columns named in `defaults`, in front.
 ensure_cols <- function(df, defaults) {
   for (nm in names(defaults)) {
-    if (!nm %in% names(df)) df[[nm]] <- defaults[[nm]]
+    if (!nm %in% names(df)) df[[nm]] <- rep(defaults[[nm]], length.out = nrow(df))
   }
   df %>% select(any_of(names(defaults)), everything())
 }
@@ -97,7 +115,7 @@ ensure_cols <- function(df, defaults) {
 # or (when a finite staleness window is set) it was fetched too long ago.
 manifest_needs_fetch <- function(path, fetch_ok, fetched_at, stale_after_days = Inf) {
   fetch_ok <- dplyr::coalesce(as.logical(fetch_ok), FALSE)
-  path_missing <- !file.exists(path)
+  path_missing <- !file.exists(here::here(path))
   if (!is.finite(stale_after_days)) {
     return(path_missing | !fetch_ok)
   }
@@ -157,10 +175,13 @@ coerce_manifest <- function(df, key, extra = character()) {
   id_defaults <- setNames(rep(list(character()), length(c(key, extra))), c(key, extra))
   defaults <- c(id_defaults, defaults)
 
+  cache_kind <- c(event_id = "events", fight_id = "fights", fighter_id = "fighters")[[key]]
   ensure_cols(df, defaults) %>%
     mutate(
       across(any_of(c(key, extra, "url", "path", "last_seen_at", "fetched_at",
                       "content_type", "error_msg", "parsed_at")), as.character),
+      path = cache_page_path(cache_kind, .data[[key]]),
+      error_msg = redact_local_paths(error_msg),
       fetch_ok = as.logical(fetch_ok),
       status_code = suppressWarnings(as.numeric(status_code)),
       bytes = suppressWarnings(as.numeric(bytes))
@@ -256,7 +277,7 @@ browser_session <- function() {
       "--edge-skip-compat-layer-relaunch"
     )))
   }
-  message("Headless browser: ", if (nzchar(browser_path)) browser_path else "(chromote default)")
+  message("Headless browser: ", if (nzchar(browser_path)) basename(browser_path) else "(chromote default)")
   chromote::ChromoteSession$new()
 }
 
@@ -299,7 +320,7 @@ fetch_one_page <- function(url, path, session, max_tries = 3, max_wait = 30) {
     html <- tryCatch(render_page(session, url, max_wait = max_wait),
                      error = function(e) { err <<- conditionMessage(e); NULL })
     if (!is.null(html) && !is_challenge_html(html)) {
-      save_bin(charToRaw(enc2utf8(html)), path)
+      save_bin(charToRaw(enc2utf8(html)), here::here(path))
       bytes <- nchar(html, type = "bytes")
       ok <- TRUE
       err <- NA_character_
@@ -315,7 +336,7 @@ fetch_one_page <- function(url, path, session, max_tries = 3, max_wait = 30) {
     status_code = if (ok) 200 else NA_real_,
     content_type = if (ok) "text/html" else NA_character_,
     bytes = bytes,
-    error_msg = err
+    error_msg = redact_local_paths(err)
   )
 }
 

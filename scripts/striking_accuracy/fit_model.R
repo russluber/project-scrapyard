@@ -91,5 +91,5 @@ fit_acc_model <- brm(
 saveRDS(fit_acc_model, file.path(FITS_DIR, "fit_acc_model.rds"))
 
 message("Done (striking_accuracy/fit_model).")
-message("  Prior fit : ", file.path(FITS_DIR, "fit_prior_acc.rds"))
-message("  Model fit : ", file.path(FITS_DIR, "fit_acc_model.rds"))
+message("  Prior fit : models/fits/fit_prior_acc.rds")
+message("  Model fit : models/fits/fit_acc_model.rds")
