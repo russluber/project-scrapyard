@@ -281,5 +281,88 @@ display_order <- c(
 fight_data <- bind_rows(fighter_1, fighter_2) %>%
   select(any_of(display_order), everything())
 
-# Write to CSV
+# Convert the published counts and join each fighter to the opponent in the
+# same fight and round. The existing fight-level columns retain their meanings.
+stats <- read_csv(here("data/raw/fight_statistics.csv"),
+                  col_types = cols(.default = col_character(), round = col_integer()))
+keys <- c("fight_id", "fighter_id")
+round_keys <- c(keys, "round")
+stopifnot(!anyDuplicated(stats[round_keys]), !anyDuplicated(fight_data[keys]))
+
+count_pair <- function(x) {
+  missing <- is.na(x) | str_detect(x, "^[-–—]+$")
+  pieces <- str_match(x, "^(\\d+) of (\\d+)$")
+  stopifnot(all(missing | !is.na(pieces[, 2])))
+  landed <- as.integer(pieces[, 2])
+  thrown <- as.integer(pieces[, 3])
+  stopifnot(all(landed <= thrown, na.rm = TRUE))
+  tibble(landed, thrown)
+}
+
+categories <- c("head", "body", "leg", "distance", "clinch", "ground")
+stats <- stats %>% select(all_of(round_keys), kd, sig, total, td, sub, rev, ctrl, all_of(categories))
+for (category in categories) {
+  pair <- count_pair(stats[[category]])
+  stats[[paste0("sig_strikes_", category, "_landed")]] <- pair$landed
+  stats[[paste0("sig_strikes_", category, "_thrown")]] <- pair$thrown
+}
+sig_counts <- count_pair(stats$sig)
+total_counts <- count_pair(stats$total)
+td_counts <- count_pair(stats$td)
+stats <- stats %>% mutate(
+  sig_strikes_landed = sig_counts$landed, sig_strikes_thrown = sig_counts$thrown,
+  strikes_landed = total_counts$landed, strikes_thrown = total_counts$thrown,
+  tds_landed = td_counts$landed, tds_attempted = td_counts$thrown,
+  kds_scored = as.integer(kd), subs_attempted = as.integer(sub), reversals = as.integer(rev),
+  ctrl_time_s = if_else(str_detect(ctrl, "^\\d+:\\d{2}$"), parse_mmss(ctrl), NA_integer_)
+) %>% select(-all_of(c(categories, "kd", "sig", "total", "td", "sub", "rev", "ctrl")))
+
+totals <- filter(stats, round == 0L)
+rounds <- filter(stats, round > 0L)
+stopifnot(nrow(totals) == nrow(fight_data), !nrow(anti_join(fight_data, totals, by = keys)),
+          !nrow(anti_join(rounds, totals, by = keys)))
+metrics <- setdiff(names(stats), round_keys)
+splits <- grep("^sig_strikes_(head|body|leg|distance|clinch|ground)_", metrics, value = TRUE)
+
+# Keep published values when the source tables disagree. Record each mismatch.
+round_sums <- rounds %>% group_by(across(all_of(keys))) %>%
+  summarise(across(all_of(metrics), sum), .groups = "drop")
+audit <- function(rows, field, check, reported, calculated) {
+  mismatch <- which(reported != calculated)
+  tibble(fight_id = rows$fight_id[mismatch], fighter_id = rows$fighter_id[mismatch],
+         round = rows$round[mismatch], field = field, check = check,
+         reported = reported[mismatch], calculated = calculated[mismatch])
+}
+issues <- list()
+aligned <- left_join(totals[keys], round_sums, by = keys)
+for (metric in metrics) {
+  issues[[length(issues) + 1L]] <- audit(totals, metric, "sum_of_rounds", totals[[metric]], aligned[[metric]])
+}
+for (suffix in c("landed", "thrown")) {
+  metric <- paste0("sig_strikes_", suffix)
+  for (dimension in list(target = categories[1:3], position = categories[4:6])) {
+    fields <- paste("sig_strikes", dimension, suffix, sep = "_")
+    issues[[length(issues) + 1L]] <- audit(stats, metric, paste(dimension, collapse = "+"),
+                                          stats[[metric]], rowSums(stats[fields]))
+  }
+}
+issues <- bind_rows(issues)
+
+add_opponent <- function(rows, fields, join_keys) {
+  opponent <- rows %>% select(all_of(c(join_keys, fields))) %>%
+    rename(opponent_id = fighter_id) %>% rename_with(~ paste0(.x, "_by_opp"), all_of(fields))
+  left_join(rows, opponent, by = c(setdiff(join_keys, "fighter_id"), "opponent_id"),
+            relationship = "one-to-one", unmatched = "error")
+}
+fight_data <- fight_data %>% left_join(select(totals, all_of(c(keys, splits))), by = keys,
+                                       relationship = "one-to-one") %>%
+  add_opponent(splits, keys)
+rounds <- rounds %>% left_join(select(fight_data, all_of(keys), fighter, opponent_id, opponent),
+                               by = keys, relationship = "many-to-one") %>%
+  add_opponent(metrics, round_keys) %>%
+  rename(ctrl_time_s_for_opp = ctrl_time_s_by_opp) %>%
+  relocate(fight_id, round, fighter_id, fighter, opponent_id, opponent)
+write_csv(issues, here("data/raw/fight_statistics_discrepancies.csv"))
+message("Published count discrepancies: ", nrow(issues), " (data/raw/fight_statistics_discrepancies.csv)")
+write_csv(rounds, here("data/clean/fight_round_data.csv"))
 write_csv(fight_data, here("data/clean/fight_data.csv"))

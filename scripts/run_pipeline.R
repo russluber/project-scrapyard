@@ -6,7 +6,8 @@
 # Stages:
 #   00_scrape_fights.R    scrape events + fights   -> data/raw/fight_data_raw_enriched.csv
 #   01_scrape_fighters.R  scrape fighter metadata  -> data/raw/fighters_data_raw.csv
-#   02_clean_fight_data.R clean + reshape fights   -> data/clean/fight_data.csv
+#   01_parse_fight_tables.R extract four cached tables -> data/raw/fight_statistics.csv
+#   02_clean_fight_data.R clean + reshape fights and rounds -> data/clean/
 #
 # This pipeline stops at the cleaned, analysis-ready data. The
 # research-question-specific steps live in their own subfolder and are
@@ -54,11 +55,16 @@ run_stage <- function(file) {
 # -------------------------------------------------------------------
 # Run stages
 # -------------------------------------------------------------------
-message("Data pipeline options: scrape=", RUN_SCRAPE)
-
-if (RUN_SCRAPE) {
+if ("--reparse-cache" %in% .args && "--no-scrape" %in% .args) {
+  stop("Choose either --reparse-cache or --no-scrape")
+}
+if ("--reparse-cache" %in% .args) {
+  message("Rebuilding statistics from the local fight cache.")
+  run_stage("01_parse_fight_tables.R")
+} else if (RUN_SCRAPE) {
   run_stage("00_scrape_fights.R")
   run_stage("01_scrape_fighters.R")
+  run_stage("01_parse_fight_tables.R")
 } else {
   message("\n[skip] scraping stages (--no-scrape); using existing data/raw CSVs.")
 }

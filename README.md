@@ -14,6 +14,7 @@ An incremental pipeline scrapes [UFCStats](http://ufcstats.com) and produces the
 
 ``` sh
 Rscript scripts/run_pipeline.R               # scrape + clean
+Rscript scripts/run_pipeline.R --reparse-cache # rebuild fight and round statistics from cached pages
 Rscript scripts/run_pipeline.R --no-scrape   # rebuild clean data from existing raw CSVs
 ```
 

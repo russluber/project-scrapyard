@@ -13,6 +13,9 @@ data/raw/**
 data/clean/**
 data/model/**
 !data/clean/fight_data.csv
+!data/clean/fight_round_data.csv
+!data/raw/fight_statistics.csv
+!data/raw/fight_statistics_discrepancies.csv
 !data/raw/fight_data_raw_enriched.csv
 !data/raw/fighters_data_raw.csv
 !data/model/striking_df.csv
