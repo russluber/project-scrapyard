@@ -10,7 +10,7 @@
 
 ## Data Pipeline
 
-An incremental pipeline scrapes [UFCStats](http://ufcstats.com) and produces the cleaned fight and fighter datasets. Rerun it whenever new UFC events occur — the scrapers are cache-first and only fetch what's new.
+An incremental pipeline scrapes [UFCStats](http://ufcstats.com) and produces cleaned fighter-fight and fighter-round datasets, along with fighter profiles. Both clean datasets include significant strikes by target and position. Rerun it whenever new UFC events occur — the scrapers are cache-first and only fetch what's new.
 
 ``` sh
 Rscript scripts/run_pipeline.R               # scrape + clean
@@ -25,7 +25,7 @@ source("scripts/run_pipeline.R")
 
 The research-question-specific steps (building model datasets and fitting the model) live under `scripts/striking_accuracy/` and are run directly, separate from the core data pipeline.
 
-See [`scripts/README.md`](scripts/README.md) for full pipeline docs.
+See [`data/README.md`](data/README.md) for dataset descriptions, keys, coverage, and data-quality notes, and [`scripts/README.md`](scripts/README.md) for full pipeline docs.
 
 ## Project Structure
 
@@ -34,15 +34,24 @@ root/
 ├── cache/                      # Raw scraped HTML (events/fights/fighters; git-ignored)
 │
 ├── data/                       # All datasets
-│   ├── raw/                    # CSVs straight from scraping + scrape manifests
-│   ├── clean/                  # Cleaned, analysis-ready fight data
-│   └── model/                  # Model-ready datasets
+│   ├── README.md               # Dataset inventory, structure, and coverage
+│   ├── raw/                    # Scraped data, local manifests, and validation
+│   │   ├── fight_data_raw_enriched.csv     # Fight totals + event metadata
+│   │   ├── fight_statistics.csv           # All four fight-page tables
+│   │   ├── fighters_data_raw.csv          # Fighter profiles
+│   │   └── fight_statistics_discrepancies.csv # Reconciliation checks
+│   ├── clean/                  # Analysis-ready datasets
+│   │   ├── fight_data.csv       # One row per fighter per fight
+│   │   └── fight_round_data.csv # One row per fighter per round
+│   └── model/                  # Research-specific datasets (.csv and .rds)
 │
 ├── scripts/                    # Pipeline + analysis scripts (see scripts/README.md)
+│   ├── README.md               # Pipeline documentation
 │   ├── _helpers.R              # Shared scrape/fetch/manifest/parse utilities
 │   ├── 00_scrape_fights.R      # Core pipeline: events → fights → enriched raw
 │   ├── 01_scrape_fighters.R    # Core pipeline: fighter metadata
-│   ├── 02_clean_fight_data.R   # Core pipeline: clean + reshape
+│   ├── 01_parse_fight_tables.R # Core pipeline: extract all four fight-page tables
+│   ├── 02_clean_fight_data.R   # Core pipeline: clean + reshape fights and rounds
 │   ├── run_pipeline.R          # Runs the core data pipeline (00–02)
 │   └── striking_accuracy/      # Research-question scripts (run separately)
 │       ├── make_data.R         #   Build striking + win-differential datasets
