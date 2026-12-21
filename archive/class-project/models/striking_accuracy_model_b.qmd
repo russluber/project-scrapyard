@@ -1,0 +1,211 @@
+---
+title: "Bayesian Multilevel Striking Accuracy Model 2"
+author: "Russel Luber"
+format: html
+editor: visual
+---
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse) # data wrangling + ggplot2
+  library(here) # folder management + file i/o
+  library(brms) # model specification and fitting
+  library(bayesplot) # diagnostic and posterior plots
+  library(posterior) # work with draws, Rhat, ESS, summaries
+  library(loo) # PSIS-LOO, WAIC, model comparison
+  library(tidybayes) # tidyverse-friendly posterior wrangling
+})
+```
+
+```{r}
+df <- read_rds(here("data", "model", "striking_df.rds"))
+```
+
+```{r}
+glimpse(df)
+```
+
+## Bayesian Workflow
+
+The [Bayesian workflow](https://arxiv.org/abs/2011.01808) is an iterative process of conducting Bayesian inference. It can be roughly divided into 8 stages to nonlinearly cycle through.
+
+::: {.callout-tip title="Bayesian Workflow"}
+1.  **Conceptual model building**: Translate domain knowledge into statistical assumptions.
+2.  **Prior predictive simulation**: Check if priors generate reasonable data.
+3.  **Computational implementation**: Code the model and ensure it runs.
+4.  **Fitting and diagnostics**: Estimate parameters and check convergence.
+5.  **Model evaluation**: Assess model fit using posterior predictive checks.
+6.  **Model comparison**: Compare alternative models systematically.
+7.  **Model expansion or simplification**: Iterate based on findings.
+8.  **Decision analysis**: Use the model for predictions or decisions.
+:::
+
+## Model Summary
+
+Hyperpriors:
+
+$$
+\alpha \sim \mathcal{N}(\text{logit}(0.4), 1^2)
+$$
+
+$$
+\sigma_{\text{fighter}} \sim \text{HalfNormal}(0.3)
+$$
+
+$$
+\sigma_{\text{fight}} \sim \text{HalfNormal}(0.5)
+$$
+
+Random effects:
+
+$$
+u_f \sim \mathcal{N}(0, \sigma_{\text{fighter}}^2), \quad f = 1, \ldots , F
+$$
+
+$$
+v_k \sim \mathcal{N}(0, \sigma_{\text{fight}}^2), \quad k = 1,\ldots, K
+$$
+
+Observation level:
+
+$$
+\eta_i = \alpha + u_{\text{fighter(i)}} + v_{\text{fight(i)}}, \quad i = 1, \ldots, N
+$$
+
+$$
+p_i = \text{logit}^{-1}(\eta_i)
+$$
+
+$$
+y_i \mid n_i, p_i \sim \text{Binomial}(n_i, p_i)
+$$
+
+### Visualizing Priors and Random Effects
+
+```{r}
+library(ggplot2)
+
+mu0 <- qlogis(0.4)  # mean on logit scale
+
+alpha_grid <- seq(mu0 - 4, mu0 + 4, length.out = 400)
+alpha_density <- dnorm(alpha_grid, mean = mu0, sd = 1)
+
+tibble::tibble(
+  alpha = alpha_grid,
+  density = alpha_density
+) |>
+  ggplot(aes(x = alpha, y = density)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Prior for alpha on logit scale",
+    x = expression(alpha),
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+
+```{r}
+p_grid   <- seq(0.001, 0.999, length.out = 400)
+eta_grid <- qlogis(p_grid)
+
+f_eta <- dnorm(eta_grid, mean = mu0, sd = 1)
+f_p   <- f_eta / (p_grid * (1 - p_grid))  # change of variables
+
+tibble::tibble(
+  p       = p_grid,
+  density = f_p
+) |>
+  ggplot(aes(x = p, y = density)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Implied prior for baseline accuracy p = inv_logit(alpha)",
+    x = "Baseline strike accuracy p",
+    y = "Density"
+  ) +
+  coord_cartesian(xlim = c(0, 1)) +
+  theme_minimal(base_size = 14)
+```
+
+```{r}
+sd_u <- 0.3
+
+u_grid     <- seq(-1.2, 1.2, length.out = 400)
+u_density  <- dnorm(u_grid, mean = 0, sd = sd_u)
+
+tibble(
+  u       = u_grid,
+  density = u_density
+) |>
+  ggplot(aes(x = u, y = density)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Prior for fighter deviation u[f]",
+    x = "u[f] (logit scale)",
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14)
+```
+
+```{r}
+sd_v <- 0.5
+
+v_grid    <- seq(-2, 2, length.out = 400)
+v_density <- dnorm(v_grid, mean = 0, sd = sd_v)
+
+tibble(
+  v       = v_grid,
+  density = v_density
+) |>
+  ggplot(aes(x = v, y = density)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Prior for fight deviation v[k]",
+    x = "v[k] (logit scale)",
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14)
+```
+
+```{r}
+library(ggplot2)
+library(tibble)
+
+# grid for sigma
+sigma_grid <- seq(0, 4, length.out = 400)
+
+# brms default prior: Student-t(3, 0, 2.5)
+sigma_density <- dt(sigma_grid / 2.5, df = 3) / 2.5
+
+tibble(
+  sigma = sigma_grid,
+  density = sigma_density
+) |>
+  ggplot(aes(x = sigma, y = density)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = expression("Prior for " * sigma[fighter]),
+    x = expression(sigma[fighter]),
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+
+```{r}
+tibble(
+  sigma = sigma_grid,
+  density = sigma_density
+) |>
+  ggplot(aes(x = sigma, y = density)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = expression("Prior for " * sigma[fight]),
+    x = expression(sigma[fight]),
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+
+## Model Building

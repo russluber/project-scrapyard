@@ -1,0 +1,222 @@
+---
+title: "Midterm Report"
+author: "Russel Luber"
+format: pdf
+editor: visual
+---
+
+## Project Scrapyard
+
+The title of this project is **Estimating the Striking Ability of UFC Fighters**. This is a solo project by me, Russel Luber. All work is done by me. You can find the materials for this project in the GitHub repo [here](https://github.com/russluber/project-scrapyard).
+
+-   Data scraping, pre-processing, analysis, reporting: Russel Luber.
+
+### Introduction
+
+There's nothing that screams "sanctioned violence" more than Mixed Martial Arts (MMA). Punches, kicks, elbows, knees – to the body or to the head. Perfectly legal under the [unified rules](https://www.abcboxing.com/wp-content/uploads/2024/07/unified-mma-rules-rev-july-2024.pdf) of MMA. The premier organization that promotes this combat sport is the [Ultimate Fighting Championship](https://www.ufc.com/) (UFC). Thirty-two years into the game and counting, the UFC puts on fights that are televised and broadcasted all over the world. Of course, the UFC is not without controversy. But that is not the subject of this project.
+
+MMA has two broad pillars: striking and grappling. Striking is about causing blunt-force trauma to an opponent using your limbs. Think: punches to the body or kicks to the head. Grappling, on the other hand, is about getting an opponent on the ground and holding them there. Think: judo throws, wrestling leg trips, jiu jitsu ground fighting, and submission chokes.
+
+Project Scrapyard is about analyzing UFC fight data. Specifically, striking data. The project aims to estimate the striking ability of UFC fighters from data by building a simple statistical model. It also aims to understand fighters' career dynamics. The data is webscraped from [UFC Stats](http://www.ufcstats.com/statistics/events/completed), the UFC's official statistics website.
+
+To motivate this estimation project, it's worth defining what I mean by "striking ability." As a striker, one of your jobs as a mixed martial artist fighting in an [octagon](https://www.ufc.com/octagon) is to literally **separate your opponent from their consciousness**. I think it's fair to say, then, that your success in fighting depends in large part in your ability to hit your opponent and not get hit by your opponent. [To hit and to not get hit](https://www.brainyquote.com/quotes/floyd_mayweather_jr_430446). When you put it at that way, it's beautifully simple. At least to a first approximation, to *land* strikes on your opponent and to *avoid* your opponent's strikes is a measure of your striking ability. It captures, in a crude way, both your offensive and defensive skill when it comes to striking.
+
+Obviously, the dynamics of fighting are much more complex. Striking is only one component of fighting in the UFC. And MMA *is* MMA precisely because it's not a striking-only combat sport like boxing or kickboxing. Still, the object of focus for this project is rooted in the striking element in MMA.
+
+## Research Questions
+
+There are a myriad of research questions I could formulate with the UFC data that I've collected. But the current goal is to answer two research questions.
+
+The first research question is about the careers of UFC fighters:
+
+-   How long does a typical fight career in the UFC last?
+
+-   How much variation is there in career lengths between fighters?
+
+-   What fight characteristics tend to accompany short careers and long careers in the UFC?
+
+This is survival analysis where the event of interest is **career end**. We define "career end" as more than two years since last recorded fight. I think this is worth investigating because the sport of MMA is growing. Thirty-two years and counting. It's important to quantify the longevity of a career in a sport that's becoming more and more popular and mainstream, despite its violent and dangerous nature.
+
+The second research question is about estimating the striking ability of fighters:
+
+-   What is the typical striking ability of a UFC fighter?
+
+-   To what extent does striking ability vary from fighter to fighter?
+
+-   For any single fighter, how does striking ability vary from fight to fight?
+
+Again, here we define **striking ability** as a combination of both offensive and defensive statistics. A fighter’s striking ability is the extent to which they can hit their opponent and not get hit. The motivation for investigating this is more about curiosity for me. Is it possible to build a model that estimates fighters' striking abilities from noisy data and have it map onto something real? That's the question and the challenge.
+
+## Data Collection and Data Summaries
+
+### Data Collection
+
+The data collected from the [UFC Stats](http://www.ufcstats.com/statistics/events/completed) website was webscraped using the `rvest` package. The scripts for my webscraping pipeline can be found [here](https://github.com/russluber/project-scrapyard/tree/main/scripts). I made use of the `tidyverse` collection of packages to do data cleaning and exploratory data analysis. Efforts to do data collection are still ongoing because the UFC puts on fights almost every other weekend.
+
+### Data Summaries
+
+I'm still working on data summaries because the data collection process is ongoing. But to get a sense of what data I'm working with, you can find the CSVs I built from data collection [here](https://github.com/russluber/project-scrapyard/tree/main/data/clean) and [here](https://github.com/russluber/project-scrapyard/tree/main/data/raw). I intend to have a data dictionary so that the reader can grasp what variables I'm working with and what they mean. For now, here's a small data dictionary of relevant variables.
+
+| Variable Name | Description |
+|----|----|
+| `fight_id` | The unique identifier for a UFC fight. |
+| `fighter` | The name of the `fighter` of interest. |
+| `opponent` | The name of the `opponent` that's facing the fighter of interest. |
+| `date` | When the fight took place. |
+| `weight_class` | The `weight class` that the fight is taking place at. For example "welterweight" i.e. fighters who weigh over 155 lbs and up to 170 lbs during the fight. |
+| `gender` | Gender of the `fighter`. |
+| `strikes_landed` | The total number of strikes that the fighter landed on the `opponent`. |
+| `strikes_thrown` | The number of strikes that the fighter threw at the `opponent`. |
+| `strikes_avoided` | The number of strikes that the `opponent` threw but the `fighter` dodged. |
+| `sig_strikes_landed` | The number of *significant* strikes that the fighter landed on the `opponent`. |
+| `sig_strikes_thrown` | The number of significant strikes that the fighter threw at the `opponent`. |
+| `sig_strikes_avoided` | The number of significant strikes thrown by the `opponent` but dodged by the `fighter`. |
+| `res` | The result of the fight. Four possible values: "W", "L", "D", "NC". `res` is attributed to the `fighter`, not the `opponent`. |
+
+: Data Dictionary
+
+You get the idea. The final, actual report will have this somewhere so the reader can refer to it easily.
+
+## Data Analysis, Graphs, and Results
+
+### Data Analysis
+
+In terms of progress, I'm basically done with EDA. My EDA notebook can be found [here](https://github.com/russluber/project-scrapyard/blob/main/analysis/eda.Rmd). It's a bit messy right now but the threads of data analysis are there. From pre-processing and data validation to some analysis and model ideation.
+
+### Graphs
+
+Below are some preliminary plots I've made to explore the data I've collected.
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/career_length_hist.png")
+```
+
+Here's the histogram of the career lengths of fighters. Over the course of UFC history, most fighters only fought once or twice, and thus the length of careers piles up at the left end of the x axis. It's a cruel sport. No wonder a lot of fighters only fight once. Success in the UFC, or in MMA in general, is far-fetched for average person.
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/career_length_by_weight_boxplot.png")
+```
+
+Looking at career lengths across weight classes tells the same story, more or less. The median career length of a UFC fighter however between 1 and 2 years at best. The "outliers" displayed here are quite interesting though. What made *their* careers long? How did they fight in *their* fights? Certainly something to investigate.
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/sig_strikes_landed_vs_thrown_scatter.png")
+```
+
+There's a statistic in the fight data called "significant strikes." There's no *official* definition for what it means and the UFC website doesn't exactly give any indication either. However, a significant strike is commonly understood to be any strike at a distance and power strikes in the clinch and on the ground.
+
+In this scatterplot, each data point is a fighter in a particular fight. We can see that more significant strikes are *thrown* (performed) than are landed (performed and hit the target). Which is obvious to any fight fan, but it's nevertheless good to see it in the data.
+
+The dotted green line marks the boundary where significant strikes thrown and significant strikes landed in a fight are equal. Since most, if not all, of the points are below that dotted line, it means that fighters throw more strikes than they land them.
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/sig_strikes_landed_vs_avoided_scatter.png")
+```
+
+Here's another scatterplot. Each point is a fighter in a particular fight. 45 degree line, again, represents a boundary. This time between the number of significant strikes landed by the fighter and the number of significant strikes avoided by the fighter (significant strikes thrown by the opponent that missed).
+
+We can see that there's more vertical spread than there is horizontal spread. Meaning that significant strikes tend to be dodged more than they are landed by the fighters. This corroborates the previous scatterplot because it shows that MMA fighters are not that accurate when it comes to landing strikes.
+
+Why plot this to begin with? Well, it's important to get a sense of the offensive and defensive skills of the fighters if I am to estimate their striking abilities. Both hitting and not getting hit are important components of my definition, after all.
+
+Speaking of accuracy, let's look at it.
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/sig_strike_acc_hist.png")
+```
+
+Here I defined a new variable `sig_strike_acc`, which refers to the ratio between the number of significant strikes landed and the number of significant strikes thrown per fighter per fight. Makes sense to call that accuracy.
+
+As you can see, significant strike accuracy is roughly normally distributed for sure. The average significant strike accuracy across all fighters across all fights (where there were at least 5 significant strikes thrown) is below 0.5. Probably around 0.4 or so.
+
+-   From this we can intuit that striking really is only one component of fighting in MMA. It's not the full story. Not the end-all-be-all of fighting.
+
+This normal shape is preserved even across gender and weight class:
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/sig_strike_acc_by_weight_men.png")
+```
+
+```{r, echo=FALSE, fig.align="center", out.width="80%"}
+knitr::include_graphics("figs/sig_strike_acc_by_weight_women.png")
+```
+
+### Results
+
+The results section of this paper is still under construction. But the preliminary results from EDA are intriguing to say the least. Here's what I found so far: MMA careers are mostly short-lived. MMA fighters are not that accurate in the striking department. The insight I gained from doing EDA will definitely carry over to model building.
+
+## The Work Ahead
+
+The road ahead is perilous but exciting. Using the data I've collected, I intend to build a Bayesian multilevel model to estimate the striking ability of UFC fighters. Using the Bayesian framework, I can exploit the hierarchical nature of the fight data to do my estimation.
+
+Here's a quick, top-down overview of the model (using the `brms` package and `cmdstanr` as the backend for MCMC): I'm gonna build a Bayesian hierarchical binomial regression model with partial pooling across fighters and fights.
+
+#### Likelihood
+
+Each fighter–fight observation:
+
+$$
+y_i \sim \text{Binomial}(n_i, p_i)
+$$
+
+$$
+\text{logit}(p_i)
+= \alpha
++ O_{\text{fighter}[i]}
+- D_{\text{opponent}[i]}
++ u_{\text{fight}[i]}
++ X_i\beta.
+$$
+
+#### Priors
+
+$$
+O_f \sim \mathcal{N}(0, \sigma_{\text{off}}^2), \qquad
+D_f \sim \mathcal{N}(0, \sigma_{\text{def}}^2)
+$$
+
+$$
+u_k \sim \mathcal{N}(0, \sigma_{\text{fight}}^2)
+$$
+
+$$
+\alpha \sim \mathcal{N}(0,1.5), \qquad
+\beta_j \sim \mathcal{N}(0,1)
+$$
+
+$$
+\sigma_{\text{off}}, \sigma_{\text{def}}, \sigma_{\text{fight}}
+\sim \text{HalfNormal}(1)
+$$
+
+#### Posterior
+
+$$
+p(\alpha,\beta,O,D,u,\sigma \mid y,n)
+\propto
+\prod_i \text{Binomial}(y_i \mid n_i,p_i)
+\times
+p(\alpha)p(\beta)p(O)p(D)p(u)p(\sigma)
+$$
+
+#### Derived Quantities
+
+$$
+p^{\text{off}}_f = \text{logit}^{-1}(\alpha + O_f)
+$$
+
+$$
+p^{\text{def}}_f = \text{logit}^{-1}(\alpha - D_f)
+$$
+
+$$
+A_f^{(100)} = 100\,\big(p^{\text{off}}_f - p^{\text{def}}_f\big)
+$$
+
+$$
+\Delta^{(100)}_{f,o}
+= 100\,\big(\text{logit}^{-1}(\alpha + O_f - D_o)
+         - \text{logit}^{-1}(\alpha + O_o - D_f)\big)
+$$
+
+This model will need a lot of work. The details are pending but the skeleton is at least there. Following up on the baseline model, I want to incorporate covariates like weight class and gender. I intend to follow the [Bayesian Workflow](https://arxiv.org/abs/2011.01808) to guide my path. Besides building the model, I also intend to clean up my plots; make them more professional and create new ones, hopeful more insightful for presentation purposes.

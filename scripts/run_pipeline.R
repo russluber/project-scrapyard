@@ -9,11 +9,8 @@
 #   01_parse_fight_tables.R extract four cached tables -> data/raw/fight_statistics.csv
 #   02_clean_fight_data.R clean + reshape fights and rounds -> data/clean/
 #
-# This pipeline stops at the cleaned, analysis-ready data. The
-# research-question-specific steps live in their own subfolder and are
-# intentionally NOT run here. For the striking-accuracy report, run:
-#   source("scripts/striking_accuracy/make_data.R")  # build model datasets
-#   source("scripts/striking_accuracy/fit_model.R")  # fit the Bayesian model
+# This pipeline produces the shared, analysis-ready data for projects
+# under research/.
 #
 # Each stage is run in its own environment so the scripts' top-level
 # objects don't leak between stages.
@@ -72,4 +69,3 @@ if ("--reparse-cache" %in% .args) {
 run_stage("02_clean_fight_data.R")
 
 message("\nData pipeline complete. Cleaned data is in data/clean/.")
-message("For the report's models, run scripts/striking_accuracy/make_data.R then fit_model.R.")

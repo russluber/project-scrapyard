@@ -1,0 +1,138 @@
+---
+title: "Bayesian Multilevel Striking Prowess Model"
+author: "Russel Luber"
+format: html
+editor: visual
+---
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse) # data wrangling + ggplot2
+  library(here) # folder management + file i/o
+  library(brms) # model specification and fitting
+  library(bayesplot) # diagnostic and posterior plots
+  library(posterior) # work with draws, Rhat, ESS, summaries
+  library(loo) # PSIS-LOO, WAIC, model comparison
+  library(tidybayes) # tidyverse-friendly posterior wrangling
+})
+```
+
+```{r}
+df <- read_rds(here("data", "model", "off_def_striking_df.rds"))
+```
+
+```{r}
+library(brms)
+
+# Offense submodel
+bf_off <- bf(
+  y_off | trials(n_off) ~ 
+    gender + weight_class +
+    (1 |p| fighter_id) +      # correlated fighter RE across responses
+    (1 |  fight_id)           # uncorrelated fight RE
+)
+
+# Defense submodel
+bf_def <- bf(
+  y_def | trials(n_def) ~ 
+    gender + weight_class +
+    (1 |p| fighter_id) +      # correlated fighter RE across responses
+    (1 |  fight_id)           # uncorrelated fight RE
+)
+
+# Combined multivariate model, no residual correlation
+formula_hnh <- bf_off + bf_def + set_rescor(FALSE)
+
+```
+
+```{r}
+priors_hnh <- c(
+  #--------------------------
+  # 1. Offense intercept (resp = yoff)
+  #--------------------------
+  set_prior("normal(logit(0.40), 1)", class = "Intercept", resp = "yoff"),
+
+  #--------------------------
+  # 2. Defense intercept (resp = ydef)
+  #--------------------------
+  set_prior("normal(logit(0.60), 1)", class = "Intercept", resp = "ydef"),
+
+  #--------------------------
+  # 3. Fixed effects (gender, weight_class)
+  #    Same prior for both responses
+  #--------------------------
+  set_prior("normal(0, 0.3)", class = "b"),
+
+  #--------------------------
+  # 4. Fighter random effects (sd's)
+  #    Same prior for both offense + defense
+  #--------------------------
+  set_prior("normal(0, 0.3)", class = "sd", group = "fighter_id"),
+
+  # correlation between u_off and u_def
+  set_prior("lkj(2)", class = "cor", group = "fighter_id"),
+
+  #--------------------------
+  # 5. Fight random effects (sd's)
+  #    Same prior for both outcomes
+  #--------------------------
+  set_prior("normal(0, 0.3)", class = "sd", group = "fight_id")
+)
+
+```
+
+```{r}
+get_prior(formula_hnh, data = df, family = binomial())
+```
+
+```{r}
+priors_hnh <- c(
+  # Intercepts: separate priors for offense and defense
+  set_prior("normal(0, 1)", class = "Intercept", resp = "yoff"),
+  set_prior("normal(0, 1)", class = "Intercept", resp = "ydef"),
+
+  # All fixed effects (both responses)
+  set_prior("normal(0, 0.3)", class = "b"),
+
+  # All SDs (fighter + fight, both responses)
+  set_prior("normal(0, 0.3)", class = "sd"),
+
+  # Fighter-level correlation between yoff and ydef
+  set_prior("lkj(2)", class = "cor", group = "fighter_id")
+)
+
+```
+
+```{r}
+fit_hnh <- brm(
+  formula = formula_hnh,   # bf_off + bf_def + set_rescor(FALSE)
+  data    = df,            # has y_off, n_off, y_def, n_def, gender, weight_class, fighter_id, fight_id
+  family  = binomial(),
+  prior   = priors_hnh,
+  chains  = 4,
+  cores   = 4,
+  iter    = 3000,
+  warmup  = 1500,
+  control = list(adapt_delta = 0.95),
+  backend = getOption("brms.backend"),
+  seed    = 1738
+)
+
+```
+
+```{r}
+fit_hnh <- brm(
+  formula = formula_hnh,   # bf_off + bf_def + set_rescor(FALSE)
+  data    = df,            # df has y_off, n_off, y_def, n_def, gender, weight_class, fighter_id, fight_id
+  family  = binomial(),
+  prior   = priors_hnh,
+  chains  = 4,
+  cores   = 4,
+  iter    = 3000,
+  warmup  = 1500,
+  control = list(adapt_delta = 0.95),
+  backend = getOption("brms.backend"),
+  seed    = 1738
+)
+
+```

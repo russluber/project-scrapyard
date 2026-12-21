@@ -1,0 +1,747 @@
+---
+title: "Win Probability Model"
+author: "Russel Luber"
+format: html
+editor: visual
+---
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse) # data wrangling + ggplot2
+  library(here) # folder management + file i/o
+  library(brms) # model specification and fitting
+  library(bayesplot) # diagnostic and posterior plots
+  library(posterior) # work with draws, Rhat, ESS, summaries
+  library(loo) # PSIS-LOO, WAIC, model comparison
+  library(tidybayes) # tidyverse-friendly posterior wrangling
+})
+```
+
+```{r}
+win_df <- read_rds(here("data", "model", "win_df.rds"))
+```
+
+## Bayesian Workflow
+
+The [Bayesian workflow](https://arxiv.org/abs/2011.01808) is an iterative process of conducting Bayesian inference. It can be roughly divided into 8 stages to nonlinearly cycle through.
+
+### Research Question
+
+> To what extent do in-fight performance differentials — specifically striking differential and control-time differential — predict a fighter’s probability of winning a UFC bout, after accounting for baseline differences between fighters?
+
+In other words:
+
+> How do performance differentials within a fight (e.g., out-striking, out-landing, out-wrestling, out-controlling an opponent) influence the probability that a fighter wins the fight?
+
+```{r}
+win_df %>%
+  select(delta_sig, delta_ctrl) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "value") %>%
+  group_by(variable) %>%
+  summarise(
+    n = sum(!is.na(value)),
+    missing = sum(is.na(value)),
+    mean = mean(value, na.rm = TRUE),
+    sd = sd(value, na.rm = TRUE),
+    min = min(value, na.rm = TRUE),
+    q25 = quantile(value, 0.25, na.rm = TRUE),
+    median = median(value, na.rm = TRUE),
+    q75 = quantile(value, 0.75, na.rm = TRUE),
+    max = max(value, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+## Model Summary
+
+We observe fighter-fight outcomes indexed by ($i = 1,\dots,N$).
+
+Outcome:
+
+$$
+y_i \in \{0,1\}\quad\text{(1 = win, 0 = loss)}
+$$
+
+Fight performance variables:
+
+-   $S_i$ - fighter's significant strikes landed
+
+-   $S_i^{(\text{opp})}$ - opponent's significant strikes landed
+
+-   $C_i$ - fighter's control time (in seconds).
+
+-   $C_i^{(\text{opp})}$ - opponent's control time (in seconds).
+
+Differential predictors:
+
+$$
+\Delta S_i = S_i - S_i^{(\text{opp})}
+$$
+
+$$
+\Delta C_i = C_i - C_i^{(\text{opp})}
+$$
+
+Likelihood:
+
+$$
+y_i \sim \text{Bernoulli}(p_i)
+$$
+
+Linear predictor:
+
+$$
+\eta_i = \alpha + \beta_S \cdot \Delta S_i + \beta_C \cdot \Delta C_i + u_{f(i)}
+$$
+
+Random effects:
+
+$$
+u_f \sim \mathcal{N}(0, \sigma^2_{\text{fighter}})
+$$
+
+Priors:
+
+$$
+\alpha \sim \mathcal{N}(0, 1.5^2)
+$$
+
+$$
+\beta_S, \beta_C \sim \mathcal{N}(0, 1^2)
+$$
+
+$$
+\sigma_{\text{fighter}} \sim \text{Exponential}(1)
+$$
+
+## Model Building
+
+```{r}
+win_formula <- bf(
+  res_win ~ delta_sig + delta_ctrl + (1 | fighter_id)
+)
+```
+
+```{r}
+# win_priors <- c(
+#   prior(normal(0, 1.5), class = "Intercept"),
+#   prior(normal(0, 1),   class = "b"),
+#   prior(exponential(1), class = "sd", group = "fighter_id")
+# )
+```
+
+```{r}
+win_priors <- c(
+  prior(normal(0, 1.5), class = "Intercept"),
+
+  # Striking differential (positive, modest slope)
+  prior(normal(0.05, 0.05), class = "b", coef = "delta_sig"),
+
+  # Control time differential (positive, modest slope)
+  prior(normal(0.002, 0.002), class = "b", coef = "delta_ctrl"),
+
+  # Random fighter SD
+  prior(exponential(1), class = "sd", group = "fighter_id")
+)
+```
+
+## Prior Predictive Simulation
+
+```{r}
+fit_prior_win <- brm(
+  formula = win_formula,
+  data = win_df,
+  family = bernoulli(),
+  prior = win_priors,
+  sample_prior = "only",
+  iter = 2000,
+  chains = 2,
+  cores = 2
+)
+```
+
+```{r}
+pp <- posterior_predict(fit_prior_win)
+summary(as.vector(pp))
+```
+
+### Striking Differential Curve
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidybayes)
+
+newdata_sig <- data.frame(
+  delta_sig  = seq(-350, 350, by = 5),
+  delta_ctrl = 0,
+  fighter_id = win_df$fighter_id[1]
+)
+
+pp_sig <- add_linpred_draws(
+  fit_prior_win,
+  newdata = newdata_sig,
+  dpar = "mu"
+) %>%
+  mutate(prob = plogis(.linpred))
+
+```
+
+```{r}
+pp_sig_summ <- pp_sig %>%
+  group_by(delta_sig) %>%
+  summarise(
+    prob_med = median(prob),
+    prob_lo  = quantile(prob, 0.05),
+    prob_hi  = quantile(prob, 0.95),
+    .groups = "drop"
+  )
+```
+
+```{r}
+ggplot(pp_sig_summ, aes(x = delta_sig)) +
+  geom_ribbon(aes(ymin = prob_lo, ymax = prob_hi), alpha = 0.2) +
+  geom_line(aes(y = prob_med)) +
+  labs(
+    title = "Prior Predictive: Win Probability vs Striking Differential",
+    x = "Δ Significant Strikes",
+    y = "Win Probability"
+  ) +
+  coord_cartesian(ylim = c(0, 1))
+
+```
+
+The prior predictive curve for striking differential shows that before observing any data, the model encodes the belief that outlanding an opponent should modestly increase the chance of winning. At ΔSig = 0, the median prior win probability is close to 0.5, reflecting a neutral baseline when striking is even. As ΔSig increases or decreases, the curve rises or falls smoothly in the expected direction, with large positive differentials pushing the median win probability toward 1 and large negative differentials pushing it toward 0. The gray ribbon represents the 5–95 percent prior uncertainty, indicating that although the model assumes striking advantage should matter, it remains appropriately uncertain about the exact magnitude of the effect prior to seeing any real outcomes.
+
+### Control Time Differential Curve
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidybayes)
+
+# New data grid for control-time differential
+newdata_ctrl <- data.frame(
+  delta_sig  = 0,
+  delta_ctrl = seq(-1300, 1300, by = 20),
+  fighter_id = win_df$fighter_id[1]
+)
+
+# Prior predictive draws on the linear predictor
+pp_ctrl <- add_linpred_draws(
+  fit_prior_win,
+  newdata = newdata_ctrl,
+  dpar = "mu"
+) %>%
+  mutate(prob = plogis(.linpred))
+
+# Summarise to median and 90% interval
+pp_ctrl_summ <- pp_ctrl %>%
+  group_by(delta_ctrl) %>%
+  summarise(
+    prob_med = median(prob),
+    prob_lo  = quantile(prob, 0.05),
+    prob_hi  = quantile(prob, 0.95),
+    .groups = "drop"
+  )
+
+# Plot prior predictive win probability vs Δ control time
+ggplot(pp_ctrl_summ, aes(x = delta_ctrl)) +
+  geom_ribbon(aes(ymin = prob_lo, ymax = prob_hi), alpha = 0.2) +
+  geom_line(aes(y = prob_med)) +
+  labs(
+    title = "Prior Predictive: Win Probability vs Control Time Differential",
+    x = "Δ Control Time (seconds)",
+    y = "Win Probability"
+  ) +
+  coord_cartesian(ylim = c(0, 1))
+
+```
+
+The prior predictive curve for control-time differential shows that, before seeing any data, the model modestly favors the belief that more positional control should increase the chance of winning. The median curve increases gradually across the full range of ΔCtrl, from near 0 probability at large negative control disadvantages to near 1 probability at large positive advantages. The gray ribbon is wider than in the ΔSig plot because ΔCtrl spans a much larger numerical range and interacts with greater prior uncertainty in the intercept and random fighter effects. This diffuseness reflects the model’s appropriately weak prior assumptions about how control time translates into victory: it encodes the correct direction of effect, but leaves the strength of the relationship to be learned almost entirely from the data.
+
+## Computational Implementation
+
+Fit the model to the data.
+
+```{r}
+fit_win <- brm(
+  formula = win_formula,
+  data    = win_df,
+  family  = bernoulli(),
+  prior   = win_priors,
+  iter    = 4000,
+  warmup  = 2000,
+  chains  = 4,
+  cores   = 4,
+  seed    = 123,
+  control = list(adapt_delta = 0.95, max_treedepth = 12)
+)
+```
+
+```{r}
+# out_dir <- here("models", "fits")
+# dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+# 
+# 
+# saveRDS(fit_win, here("models", "fits", "fit_win.rds"))
+```
+
+## Fitting and Diagnostics
+
+```{r}
+summary(fit_win)
+```
+
+The fitted win-probability model shows that striking differential is the strongest predictor of winning. The estimated effect of ΔSig is 0.08 on the log-odds scale per additional significant strike, implying that even modest striking advantages translate into substantially higher win probabilities. Control-time differential also has a positive effect, though much smaller in magnitude: the posterior estimate of 0.0002 per second suggests that positional dominance helps but is far less influential than out-landing an opponent. The fighter-level random intercepts have a standard deviation of 0.43, indicating that fighters differ meaningfully in their underlying win tendencies even after accounting for in-fight performance. Overall, all parameters are estimated precisely, chains mixed well, and the model is stable.
+
+```{r}
+library(posterior)
+library(bayesplot)
+
+# Convert to draws data frame
+post_win <- as_draws_df(fit_win)
+
+# Trace plots for main parameters
+mcmc_trace(
+  post_win,
+  pars = c(
+    "b_Intercept",
+    "b_delta_sig",
+    "b_delta_ctrl",
+    "sd_fighter_id__Intercept"
+  )
+)
+
+```
+
+## Model Evaluation
+
+Posterior predictive checks.
+
+### PPC on Total Wins vs. Losses
+
+```{r}
+pp_check(fit_win, ndraws = 100)
+```
+
+```{r}
+pp_check(fit_win, ndraws = 100, type = "bars")
+```
+
+### PPC by Striking Differential
+
+```{r}
+library(brms)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# 1. Posterior predicted win probabilities for each row
+p_epred <- posterior_epred(fit_win, draws = 200)  # draws x N
+
+# 2. Bin ΔSig
+breaks_sig <- seq(-350, 350, by = 30)  # tweak if you like
+win_df_binned <- win_df %>%
+  mutate(sig_bin = cut(delta_sig, breaks = breaks_sig, include.lowest = TRUE))
+
+# 3. Observed win rate in each bin
+obs_bin <- win_df_binned %>%
+  group_by(sig_bin) %>%
+  summarise(
+    obs_rate = mean(res_win),
+    n = n(),
+    .groups = "drop"
+  )
+
+# 4. Predicted win rate in each bin
+# posterior_epred returns draws x N, so transpose to N x draws
+pred_df <- as_tibble(t(p_epred))
+
+pred_bin <- pred_df %>%
+  mutate(sig_bin = win_df_binned$sig_bin) %>%
+  pivot_longer(cols = starts_with("V"), values_to = "prob") %>%
+  group_by(sig_bin) %>%
+  summarise(
+    pred_rate = mean(prob),
+    .groups = "drop"
+  )
+
+# 5. Plot observed vs predicted win rate by ΔSig bin
+ggplot() +
+  geom_line(
+    data = pred_bin,
+    aes(x = sig_bin, y = pred_rate, group = 1, color = "Predicted")
+  ) +
+  geom_point(
+    data = obs_bin,
+    aes(x = sig_bin, y = obs_rate, color = "Observed")
+  ) +
+  labs(
+    title = "Posterior Predictive Check: Win Rate vs Striking Differential",
+    x = "Δ Significant Strikes (binned)",
+    y = "Win Probability"
+  ) +
+  scale_color_manual(values = c(Observed = "black", Predicted = "blue"), name = "") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+**The posterior predictive check comparing observed win rates to model-predicted win probabilities across binned striking differentials shows very strong agreement.** When fighters are outstruck by large margins (ΔSig \< −150), both the observed and predicted win probabilities approach zero. As the striking differential approaches even (ΔSig ≈ 0), the observed and predicted win rates both remain close to 0.5. As ΔSig becomes strongly positive (e.g., +40, +70, +100), the model tracks the sharp increase in win probability seen in the data, rising rapidly toward 0.8–1.0. For extreme striking advantages (ΔSig \> +100), the model essentially predicts near-certain victory, which matches what is observed in real fight outcomes.
+
+**The tight alignment between the blue predicted curve and the black observed points indicates that the model accurately captures the functional relationship between striking differential and winning.** There is no systematic bias: the model neither overestimates nor underestimates win probabilities across any meaningful portion of the striking differential range. This confirms that the model’s treatment of ΔSig as a linear predictor on the log-odds scale is both statistically adequate and well-calibrated for UFC fight data.
+
+### PPC by Control Time Differential
+
+```{r}
+library(brms)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# 1. Posterior predicted win probabilities
+p_epred <- posterior_epred(fit_win, draws = 200)  # draws x N
+
+# 2. Bin ΔCtrl
+breaks_ctrl <- seq(-1300, 1300, by = 100)  # adjust if desired
+win_df_binned <- win_df %>%
+  mutate(ctrl_bin = cut(delta_ctrl, breaks = breaks_ctrl, include.lowest = TRUE))
+
+# 3. Observed win rate per bin
+obs_bin <- win_df_binned %>%
+  group_by(ctrl_bin) %>%
+  summarise(
+    obs_rate = mean(res_win),
+    n = n(),
+    .groups = "drop"
+  )
+
+# 4. Predicted win rate per bin
+pred_df <- as_tibble(t(p_epred))  # N x draws
+
+pred_bin <- pred_df %>%
+  mutate(ctrl_bin = win_df_binned$ctrl_bin) %>%
+  pivot_longer(cols = starts_with("V"), values_to = "prob") %>%
+  group_by(ctrl_bin) %>%
+  summarise(
+    pred_rate = mean(prob),
+    .groups = "drop"
+  )
+
+# Optional cleanup: drop NA bins
+obs_bin  <- obs_bin  %>% filter(!is.na(ctrl_bin))
+pred_bin <- pred_bin %>% filter(!is.na(ctrl_bin))
+
+# 5. Plot
+ggplot() +
+  geom_line(
+    data = pred_bin,
+    aes(x = ctrl_bin, y = pred_rate, group = 1, color = "Predicted")
+  ) +
+  geom_point(
+    data = obs_bin,
+    aes(x = ctrl_bin, y = obs_rate, color = "Observed")
+  ) +
+  labs(
+    title = "Posterior Predictive Check: Win Rate vs Control-Time Differential",
+    x = "Δ Control Time (binned, seconds)",
+    y = "Win Probability"
+  ) +
+  scale_color_manual(values = c(Observed = "black", Predicted = "blue"), name = "") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+**The posterior predictive check for control-time differential shows strong agreement between observed win rates and model-predicted win probabilities across the full range of ΔCtrl.** Both curves rise from near-zero win probability at large negative control disadvantages to near-certain victory at large positive advantages. The model tracks the empirical trend closely in the central region where most fights occur. Small deviations appear in extreme bins (e.g., ΔCtrl \> 1000 seconds), but these bins contain very few observations, and such discrepancies reflect sensible model smoothing rather than misfit. Overall, the PPC confirms that the model captures the real relationship between grappling control and winning without overfitting noisy tail behavior.
+
+## Posterior Analysis and Interpretation
+
+```{r}
+library(dplyr)
+library(tidybayes)
+library(ggplot2)
+
+# extract posterior draws for interpretation
+post_win <- as_draws_df(fit_win)
+
+# convenient accessors
+beta_sig  <- post_win$b_delta_sig
+beta_ctrl <- post_win$b_delta_ctrl
+alpha     <- post_win$b_Intercept
+sd_f      <- post_win$sd_fighter_id__Intercept
+```
+
+```{r}
+post_summary <- fit_win |> 
+  tidybayes::gather_draws(b_Intercept, b_delta_sig, b_delta_ctrl, sd_fighter_id__Intercept)
+```
+
+### Intercept Alpha
+
+The posterior estimate for the model intercept is -0.05 (95% CI: −0.10,0.00), corresponding to a win probability of approximately 0.49 when striking and control-time differentials are both zero. This indicates that when two fighters perform equally in both domains, the model predicts a nearly even chance of winning. The credible interval spans a narrow range around 0.5, reflecting appropriate prior uncertainty and confirming that the model captures the UFC’s roughly balanced baseline for evenly matched performances.
+
+### Effect of Striking Differential
+
+The posterior estimate for the effect of significant-strike differential is 0.08 (95% CI: 0.08,0.09), indicating a strong and highly certain positive relationship between outstriking an opponent and winning. Each additional landed significant strike increases win log-odds by 0.08, meaning that even modest striking advantages translate into meaningful increases in win probability. For example, holding all else constant, a 10-strike advantage raises predicted win probability from roughly 0.49 to about 0.69, while a 20-strike advantage yields a win probability above 0.80. This effect is by far the strongest in the model and aligns with the empirical reality that striking dominance is one of the most consistent predictors of fight outcomes in the UFC.\*
+
+### Effect of Control Time Differential
+
+The posterior estimate for control-time differential is 0.0002 (95% CI essentially identical), indicating a small but consistently positive effect of grappling control on the probability of winning. Although the effect per second is tiny, control-time advantages in the range of several hundred seconds can shift win probability by several percentage points. This pattern aligns with MMA scoring standards: positional control helps secure rounds but is far less influential than striking dominance. The posterior predictive checks confirm that the model captures this shallow but real relationship between ΔCtrl and victory.
+
+### Fighter-level Heterogeneity
+
+The posterior estimate of the standard deviation of fighter-specific random intercepts is 0.43 (95% CI: 0.35, 0.52), indicating substantial variation among fighters in their underlying win tendencies. Even after accounting for striking and control differentials, some fighters consistently win at rates well above what their in-fight statistics predict, while others underperform relative to their measured output. A one-standard-deviation advantage in this baseline ability corresponds to roughly a 23 percentage point increase in win probability in an otherwise even fight, highlighting meaningful and persistent differences in fighter quality that are not fully captured by the observable performance metrics.\*
+
+```{r}
+# Visualizing stuff
+predict_win_prob <- function(delta_sig, delta_ctrl, fighter_effect = 0) {
+  linpred <- alpha + beta_sig * delta_sig + beta_ctrl * delta_ctrl + fighter_effect
+  plogis(linpred)
+}
+
+
+summarize_prob <- function(prob_vec) {
+  tibble(
+    mean  = mean(prob_vec),
+    low95 = quantile(prob_vec, 0.025),
+    hi95  = quantile(prob_vec, 0.975)
+  )
+}
+```
+
+```{r}
+scenario_10sig <- predict_win_prob(delta_sig = 10, delta_ctrl = 0)
+summarize_prob(scenario_10sig)
+```
+
+A fighter who outlands the opponent by 10 significant strikes has about a 69% chance of winning.
+
+```{r}
+scenario_20sig <- predict_win_prob(delta_sig = 20, delta_ctrl = 0)
+summarize_prob(scenario_20sig)
+```
+
+A +20 striking differential predicts an 80–85% win probability.
+
+```{r}
+scenario_30sig <- predict_win_prob(delta_sig = 30, delta_ctrl = 0)
+summarize_prob(scenario_30sig)
+```
+
+A +30 striking differential corresponds to a \~90% chance of winning.
+
+```{r}
+scenario_ctrl200 <- predict_win_prob(delta_sig = 0, delta_ctrl = 200)
+summarize_prob(scenario_ctrl200)
+```
+
+A fighter with +200 seconds of control time wins only \~53–55% of the time if striking is even.\
+
+Grappling helps, but far less than striking.
+
+```{r}
+scenario_mix <- predict_win_prob(delta_sig = -5, delta_ctrl = 200)
+summarize_prob(scenario_mix)
+```
+
+Control time cannot compensate for being outstruck by 5 significant strikes?
+
+```{r}
+library(posterior)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Extract draws to a data frame
+post_win <- as_draws_df(fit_win)
+
+# Keep only the parameters we care about
+param_draws <- post_win %>%
+  select(
+    b_Intercept,
+    b_delta_sig,
+    b_delta_ctrl,
+    sd_fighter_id__Intercept
+  )
+
+# Summarise: mean and 95% credible interval
+param_summ <- param_draws %>%
+  pivot_longer(everything(), names_to = "parameter", values_to = "value") %>%
+  group_by(parameter) %>%
+  summarise(
+    mean  = mean(value),
+    low95 = quantile(value, 0.025),
+    hi95  = quantile(value, 0.975),
+    .groups = "drop"
+  )
+
+# Nice labels
+param_labels <- c(
+  "b_Intercept"              = "alpha (Intercept)",
+  "b_delta_sig"              = "beta_sig (Striking Differential)",
+  "b_delta_ctrl"             = "beta_ctrl (Control Time Differential)",
+  "sd_fighter_id__Intercept" = "sigma_fighter (Fighter SD)"
+)
+
+param_summ$parameter_label <- param_labels[param_summ$parameter]
+
+# Plot: point + 95% CI
+ggplot(param_summ, aes(x = mean, y = parameter_label)) +
+  geom_point() +
+  geom_errorbarh(aes(xmin = low95, xmax = hi95), height = 0.1) +
+  labs(
+    title = "Posterior 95% Credible Intervals for Key Parameters",
+    x = "Parameter Value",
+    y = ""
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+library(posterior)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Extract draws to a data frame
+post_win <- as_draws_df(fit_win)
+
+# Keep only the parameters we care about
+param_draws <- post_win %>%
+  select(
+    b_Intercept,
+    b_delta_sig,
+    b_delta_ctrl,
+    sd_fighter_id__Intercept
+  )
+
+# Summarise: mean and 95% credible interval
+param_summ <- param_draws %>%
+  pivot_longer(everything(), names_to = "parameter", values_to = "value") %>%
+  group_by(parameter) %>%
+  summarise(
+    mean  = mean(value),
+    low95 = quantile(value, 0.025),
+    hi95  = quantile(value, 0.975),
+    .groups = "drop"
+  )
+
+# Nice labels
+param_labels <- c(
+  "b_Intercept"              = "alpha (Intercept)",
+  "b_delta_sig"              = "beta_sig (Striking Differential)",
+  "b_delta_ctrl"             = "beta_ctrl (Control Time Differential)",
+  "sd_fighter_id__Intercept" = "sigma_fighter (Fighter SD)"
+)
+
+param_summ$parameter_label <- param_labels[param_summ$parameter]
+
+# Plot: vertical error bars + coord_flip to make them horizontal
+ggplot(param_summ, aes(x = parameter_label, y = mean)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = low95, ymax = hi95), width = 0.1) +
+  coord_flip() +
+  labs(
+    title = "Posterior 95% Credible Intervals for Key Parameters",
+    x = "",
+    y = "Parameter Value"
+  ) +
+  theme_minimal()
+
+```
+
+## Model Building 2
+
+```{r}
+win_df_2 <- win_df %>%
+  mutate(
+    delta_sig_10  = delta_sig / 10,      # per 10-strike advantage
+    delta_ctrl_60 = delta_ctrl / 60      # per 1 minute (60 sec) control advantage
+  )
+```
+
+```{r}
+fit_win_rescaled <- brm(
+  res_win ~ delta_sig_10 + delta_ctrl_60 + (1 | fighter_id),
+  data = win_df_2,
+  family = bernoulli(),
+  prior = c(
+    prior(normal(0, 1), class = "b"),
+    prior(normal(0, 1), class = "Intercept"),
+    prior(student_t(3, 0, 2.5), class = "sd")
+  ),
+  cores = 4, chains = 4, iter = 4000, warmup = 2000
+)
+
+```
+
+```{r}
+# out_dir <- here("models", "fits")
+# dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+# 
+# 
+# saveRDS(fit_win_rescaled, here("models", "fits", "fit_win_rescaled.rds"))
+```
+
+## Posterior Analysis and Interpretation 2
+
+```{r}
+post_r <- as_draws_df(fit_win_rescaled)
+
+param_summ <- tibble(
+  label = c(
+    "alpha (Intercept)",
+    "beta_sig_10 (per +10 sig strikes)",
+    "beta_ctrl_60 (per +60s control)",
+    "sigma_fighter (Fighter SD)"
+  ),
+  mean  = c(
+    mean(post_r$b_Intercept),
+    mean(post_r$b_delta_sig_10),
+    mean(post_r$b_delta_ctrl_60),
+    mean(post_r$sd_fighter_id__Intercept)
+  ),
+  low95 = c(
+    quantile(post_r$b_Intercept,             0.025),
+    quantile(post_r$b_delta_sig_10,          0.025),
+    quantile(post_r$b_delta_ctrl_60,         0.025),
+    quantile(post_r$sd_fighter_id__Intercept,0.025)
+  ),
+  hi95  = c(
+    quantile(post_r$b_Intercept,             0.975),
+    quantile(post_r$b_delta_sig_10,          0.975),
+    quantile(post_r$b_delta_ctrl_60,         0.975),
+    quantile(post_r$sd_fighter_id__Intercept,0.975)
+  )
+)
+
+ggplot(param_summ, aes(y = label, x = mean)) +
+  geom_point(size = 2) +
+  geom_errorbarh(aes(xmin = low95, xmax = hi95), height = 0.15) +
+  labs(
+    title = "Posterior 95% Credible Intervals (Rescaled Predictors)",
+    x = "Parameter Value",
+    y = ""
+  ) +
+  theme_minimal()
+
+```
+
+This model says fight outcomes are driven strongly by striking success, modestly by grappling control, and meaningfully by each fighter’s underlying ability. The posterior credible intervals confirm that all these effects are real, precisely estimated, and directionally consistent with MMA judging criteria.
+
+When two fighters produce identical striking and control-time numbers and are of average baseline ability, the model predicts roughly a **50 percent chance of winning**.
+
+-   The credible interval is narrow and centered slightly below zero, meaning the model is confident that even fights (ΔSig = 0, ΔCtrl = 0) are effectively coin flips.
+
+A +10 significant-strike advantage increases a fighter’s odds of winning by more than a factor of two. This is the strongest predictor in the model, with extremely tight posterior uncertainty, reflecting how decisive striking volume is for UFC outcomes.
+
+-   Striking dominance is the single most influential predictor of winning.
+
+An extra minute of control increases the odds of winning by about 30 percent. This effect is positive and precisely estimated, but much smaller than the effect of striking, consistent with MMA scoring criteria where control is supportive but not primary.
+
+-   Control time helps, but it’s secondary to striking.
+
+Fighter-level standard deviation: this parameter captures how much fighters differ in their baseline ability to win after accounting for performance stats. A substantial posterior mean (\~0.42) with a wide but non-zero credible interval indicates real, persistent differences between fighters.
+
+-   Fighters differ in underlying skill — hierarchy matters.

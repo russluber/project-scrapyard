@@ -77,26 +77,13 @@ such as `cache/fights/<fight_id>.html`. They can be resolved with
 | `fight_data_raw.csv` | General fight totals and fight details before joining event metadata. |
 | `parse_errors_*.csv` | Pages that could not be parsed, with the IDs and error messages. These files are present when errors remain. |
 
-## Model datasets
+## Research datasets
 
-These are inputs to the project's earlier striking-accuracy and
-win-probability analyses. The current
-[`scripts/striking_accuracy/make_data.R`](../scripts/striking_accuracy/make_data.R)
-generates the following files in `model/`, each with one row per qualifying
-fighter-fight.
-
-| Files | Contents |
-|---|---|
-| `striking_df.csv`, `striking_df.rds` | Significant strikes landed and attempted, fighter and opponent IDs, and structural covariates for the accuracy model. |
-| `win_perf_diffs_df.csv`, `win_perf_diffs_df.rds` | Fight outcomes, performance differentials, and standardized versions of those differentials for the win-probability model. |
-
-Local copies of `off_def_striking_df.{csv,rds}` and `win_df.{csv,rds}` may
-also exist from earlier analyses. These contain offensive/defensive striking
-counts and earlier win-model variables, respectively.
-
-Model datasets have their own analysis filters and must be rebuilt
-separately when revisiting those analyses. The core pipeline refreshes the
-raw and clean datasets.
+Research-specific datasets and analysis outputs live with the corresponding
+project under [`research/`](../research/README.md). The earlier class project's
+model datasets are preserved in
+[`archive/class-project/data/model/`](../archive/class-project/data/model/).
+The core pipeline refreshes the shared raw and clean datasets.
 
 ## Snapshot and data quality
 

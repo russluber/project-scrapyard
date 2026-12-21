@@ -1,0 +1,1066 @@
+---
+title: "Final Draft"
+author: "Russel Luber"
+format: pdf
+editor: visual
+---
+
+# Introduction
+
+There's nothing that screams "sanctioned violence" more than Mixed Martial Arts (MMA). Punches, kicks, elbows, knees – to the body or to the head. Perfectly legal under the [unified rules](https://www.abcboxing.com/wp-content/uploads/2024/07/unified-mma-rules-rev-july-2024.pdf) of MMA. The premier organization that promotes this combat sport is the [Ultimate Fighting Championship](https://www.ufc.com/) (UFC). Thirty-two years into the game and counting, the UFC puts on fights that are televised and broadcasted all over the world. Of course, the UFC is not without controversy. But that is not the subject of this project.
+
+MMA has two broad pillars: striking and grappling. Striking is about causing blunt-force trauma to an opponent using your limbs. Think: punches to the body or kicks to the head. Grappling, on the other hand, is about getting an opponent on the ground and holding them there. Think: judo throws, wrestling leg trips, jiu jitsu ground fighting, and submission chokes.
+
+Project Scrapyard is about analyzing UFC fight data. Specifically, striking data. The project aims to estimate the striking ability of UFC fighters from data by building a simple statistical model. It also aims to understand fighters' career dynamics. The data is webscraped from [UFC Stats](http://www.ufcstats.com/statistics/events/completed), the UFC's official statistics website.
+
+To motivate this estimation project, it's worth defining what I mean by "striking ability." As a striker, one of your jobs as a mixed martial artist fighting in an [octagon](https://www.ufc.com/octagon) is to literally **separate your opponent from their consciousness**. I think it's fair to say, then, that your success in fighting depends in large part in your ability to hit your opponent and not get hit by your opponent. [To hit and to not get hit](https://www.brainyquote.com/quotes/floyd_mayweather_jr_430446). When you put it at that way, it's beautifully simple. At least to a first approximation, to *land* strikes on your opponent and to *avoid* your opponent's strikes is a measure of your striking ability. It captures, in a crude way, both your offensive and defensive skill when it comes to striking.
+
+Obviously, the dynamics of fighting are much more complex. Striking is only one component of fighting in the UFC. And MMA *is* MMA precisely because it's not a striking-only combat sport like boxing or kickboxing. Still, the object of focus for this project is rooted in the striking element in MMA.
+
+> Need to distill this into 1 or 2 paragraphs.
+
+# Research Questions
+
+1.  Which in-fight performance differential metric is the most predictive of winning?
+2.  Who are the most accurate strikers in the UFC after accounting for gender, weight class, and fight-to-fight randomness?
+
+# Data
+
+The data collected from the [UFC Stats](http://www.ufcstats.com/statistics/events/completed) website was webscraped using the `rvest` package. The scripts for my webscraping pipeline can be found [here](https://github.com/russluber/project-scrapyard/tree/main/scripts). I made use of the `tidyverse` collection of packages to do data cleaning and exploratory data analysis.
+
+Observational study. 16000+ fights. Dataset are records of fights from November 1, 2000 to November 15, 2025. About 25 years worth of fight data.
+
+> Attach a data dictionary at the back of the report.
+
+# Methodology
+
+## EDA
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse) # data wrangling + ggplot2
+  library(here) # folder management + file i/o
+  library(brms) # model specification and fitting
+  library(bayesplot) # diagnostic and posterior plots
+  library(posterior) # work with draws, Rhat, ESS, summaries
+  library(loo) # PSIS-LOO, WAIC, model comparison
+  library(tidybayes) # tidyverse-friendly posterior wrangling
+  library(patchwork) # plot combos
+  library(broom)
+  library(knitr)
+  library(kableExtra)
+})
+
+# ggplot2 theme
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      plot.title = element_text(face = "bold", hjust = 0.5),
+      plot.subtitle = element_text(hjust = 0.5),
+      panel.grid.minor = element_blank()
+    )
+)
+```
+
+```{r}
+# Load the data
+fights <- read_csv(here("data/clean/fight_data.csv"))
+```
+
+```{r}
+# Subset the data (unified rules onward)
+unified_rules_adopted = "2000-11-01" # YYYY-MM-DD
+
+fights <- fights %>%
+  filter(date >= as.Date(unified_rules_adopted))
+```
+
+```{r}
+today <- as_date(Sys.Date())         # or fix a reference date
+inactive_cutoff_years <- 2
+
+careers <- fights %>%
+  group_by(fighter_id) %>%
+  summarise(
+    fighter = first(fighter),
+    gender = first(gender),
+    weight_class = first(weight_class),
+    first_fight = min(date),
+    last_fight = max(date),
+    n_fights = n()
+  ) %>%
+  mutate(
+    career_length_years = as.numeric(last_fight - first_fight) / 365,
+    inactive_years = as.numeric(today - last_fight) / 365,
+    event = if_else(inactive_years >= inactive_cutoff_years, 1, 0)
+  )
+```
+
+```{r}
+careers %>%
+  select(where(is.numeric)) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "value") %>%
+  group_by(variable) %>%
+  summarise(
+    n = sum(!is.na(value)),
+    mean = mean(value, na.rm = TRUE),
+    sd = sd(value, na.rm = TRUE),
+    min = min(value, na.rm = TRUE),
+    q25 = quantile(value, 0.25, na.rm = TRUE),
+    median = median(value, na.rm = TRUE),
+    q75 = quantile(value, 0.75, na.rm = TRUE),
+    max = max(value, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+How long does a UFC career last?
+
+```{r}
+# Empirical distribution of career lengths
+career_length_hist <- ggplot(careers, aes(career_length_years)) +
+  geom_histogram(binwidth = 1, fill = "steelblue", color = "white") +
+  labs(
+    title = "Distribution of UFC Career Lengths",
+    x = "Career Length (years)",
+    y = "Number of Fighters"
+  )
+
+career_length_hist
+```
+
+```{r}
+ggsave(
+  filename = here("reports", "final", "figs", "career_length_hist.png"),
+  plot     = career_length_hist,
+  width    = 8,
+  height   = 5,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+How many fights does the typical UFC fighter have in their careers?
+
+```{r}
+library(ggplot2)
+library(patchwork)
+
+# Median and colors
+median_nf <- median(careers$n_fights, na.rm = TRUE)
+bar_col <- "chartreuse4"
+med_col <- "black"
+box_fill  <- "grey92"
+box_line  <- "grey40"
+
+# 1) Histogram with median vline
+p_hist <- ggplot(careers, aes(n_fights)) +
+  geom_histogram(
+    binwidth  = 1,
+    boundary  = 0.5,
+    fill      = bar_col,
+    color     = "white"
+  ) +
+  geom_vline(
+    xintercept = median_nf,
+    color      = med_col,
+    linetype   = "dashed",
+    linewidth  = 1
+  ) +
+  scale_x_continuous(
+    breaks = c(1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50)
+  ) +
+  labs(
+    title    = "Fight Count Distribution",
+    subtitle = paste("Median UFC fights per fighter:", median_nf),
+    x        = NULL,                     # no x-label here (shared below)
+    y        = "Number of Fighters"
+  ) +
+  theme(
+    axis.title.x = element_blank(),
+    panel.grid.major.y = element_blank()
+  )
+
+# 2) Boxplot strip with same x-scale and median line
+p_box <- ggplot(careers, aes(x = n_fights, y = 0)) +
+  geom_boxplot(
+    fill         = box_fill,
+    color        = box_line,
+    width        = 0.4,
+    outlier.alpha = 0.4
+  ) +
+  geom_vline(
+    xintercept = median_nf,
+    color      = med_col,
+    linetype   = "dashed",
+    linewidth  = 1
+  ) +
+  scale_x_continuous(
+    breaks = c(1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50)
+  ) +
+  coord_cartesian(ylim = c(-1, 1)) +
+  labs(
+    x = "Number of UFC Fights",
+    y = NULL
+  ) +
+  theme(
+    axis.text.y  = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.grid   = element_blank(),
+    plot.title   = element_blank(),
+    plot.subtitle = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+# 3) Stack them with patchwork
+
+n_fights_per_fighter_hist <- p_hist / p_box + plot_layout(heights = c(3, 1))
+
+n_fights_per_fighter_hist
+```
+
+```{r}
+ggsave(
+  filename = here("reports", "final", "figs", "n_fights_per_fighter_hist.png"),
+  plot     = n_fights_per_fighter_hist,
+  width    = 8,
+  height   = 5,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+How do fighters win?
+
+```{r}
+fights_WL <- fights %>%
+  filter(
+    res %in% c("W", "L")
+  ) %>%
+  mutate(
+    res_win = if_else(res == "W", 1L, 0L),
+    ctrl_time_mins = ctrl_time_s / 60,
+    fight_time_s = case_when(
+      fight_format == "3 Rnd (5-5-5)"         ~ 3 * 5 * 60,  # 15 minutes
+      fight_format == "5 Rnd (5-5-5-5-5)"     ~ 5 * 5 * 60,  # 25 minutes
+      fight_format == "3 Rnd + OT (5-5-5-5)"  ~ 4 * 5 * 60,  # 20 minutes
+      fight_format == "2 Rnd (5-5)"           ~ 2 * 5 * 60,  # 10 minutes
+      TRUE ~ NA_real_
+    ),
+    fight_min = fight_time_s / 60,
+    # avoid division by zero if something weird is in the data
+    striking_diff_per_min = if_else(
+      fight_min > 0,
+      (sig_strikes_landed - sig_strikes_landed_by_opp) / fight_min,
+      NA_real_
+    ),
+    ctrl_diff_per_min = if_else(
+      fight_min > 0,
+      (ctrl_time_s - ctrl_time_s_for_opp) / fight_min,
+      NA_real_
+    )
+  )
+```
+
+```{r}
+victory_bars <- fights_WL %>%
+  filter(res_win == 1) %>%
+  mutate(
+    method_group = fct_lump_n(method, n = 3)
+  ) %>%
+  ggplot(aes(x = fct_infreq(method_group), fill = method_group)) +
+  geom_bar() +
+  scale_fill_brewer(palette = "Set2") +
+  labs(
+    x = "Method of Victory",
+    y = "Number of fights"
+  ) +
+  theme(
+    legend.position = "none"
+  )
+
+victory_bars
+```
+
+```{r}
+ggsave(
+  filename = here("reports", "final", "figs", "victory_bars.png"),
+  plot     = victory_bars,
+  width    = 8,
+  height   = 5,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+"Other" methods of victory include doctor's stoppage and disqualifications.
+
+```{r}
+# Fit the model
+pm_model <- glm(
+  res_win ~ striking_diff_per_min + ctrl_diff_per_min,
+  data = fights_WL,
+  family = binomial
+)
+```
+
+```{r}
+# Turn summary() into a data frame
+coef_tab <- as.data.frame(coef(summary(pm_model)))
+coef_tab$term <- rownames(coef_tab)
+rownames(coef_tab) <- NULL
+
+# Optional: nicer column names and rounding
+coef_tab <- coef_tab[, c("term", "Estimate", "Std. Error", "z value", "Pr(>|z|)")]
+names(coef_tab) <- c("Term", "Estimate", "Std. Error", "z value", "Pr(>|z|)")
+
+coef_tab$Estimate   <- round(coef_tab$Estimate,   6)
+coef_tab$`Std. Error` <- round(coef_tab$`Std. Error`, 6)
+coef_tab$`z value`  <- round(coef_tab$`z value`,  2)
+coef_tab$`Pr(>|z|)` <- formatC(coef_tab$`Pr(>|z|)`, format="e", digits=2)
+
+
+
+# Print as a table in the PDF
+knitr::kable(
+  coef_tab,
+  caption = "Logistic regression of win outcome on per-minute differentials"
+)
+```
+
+```{r}
+grid_strike_pm <- data.frame(
+  striking_diff_per_min = seq(
+    min(fights_WL$striking_diff_per_min, na.rm = TRUE),
+    max(fights_WL$striking_diff_per_min, na.rm = TRUE),
+    length.out = 300
+  ),
+  ctrl_diff_per_min = 0
+)
+
+# get predicted win probability
+grid_strike_pm$pred_win <- predict(
+  pm_model,
+  newdata = grid_strike_pm,
+  type = "response"
+)
+```
+
+```{r}
+striking_pm_pred_plot <- ggplot() +
+  geom_point(
+    data = fights_WL,
+    aes(x = striking_diff_per_min, y = res_win),
+    alpha = 0.15, color = "steelblue"
+  ) +
+  geom_line(
+    data = grid_strike_pm,
+    aes(x = striking_diff_per_min, y = pred_win),
+    color = "black",
+    linewidth = 1.0
+  ) +
+  labs(
+    title = "Win Probability vs. Striking Differential Per Minute",
+    x = "Striking differential per minute",
+    y = "Predicted win probability"
+  ) 
+
+striking_pm_pred_plot 
+```
+
+```{r}
+ggsave(
+  filename = here("reports", "final", "figs", "striking_pm_pred_plot.png"),
+  plot     = striking_pm_pred_plot,
+  width    = 8,
+  height   = 5,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+```{r}
+grid_ctrl_pm <- data.frame(
+  ctrl_diff_per_min = seq(
+    min(fights_WL$ctrl_diff_per_min, na.rm = TRUE),
+    max(fights_WL$ctrl_diff_per_min, na.rm = TRUE),
+    length.out = 300
+  ),
+  striking_diff_per_min = 0
+)
+
+# predicted win probability
+grid_ctrl_pm$pred_win <- predict(
+  pm_model,
+  newdata = grid_ctrl_pm,
+  type = "response"
+)
+```
+
+```{r}
+library(ggplot2)
+
+ctrl_pm_pred_plot <- ggplot() +
+  geom_point(
+    data = fights_WL,
+    aes(x = ctrl_diff_per_min, y = res_win),
+    alpha = 0.15,
+    color = "steelblue"
+  ) +
+  geom_line(
+    data = grid_ctrl_pm,
+    aes(x = ctrl_diff_per_min, y = pred_win),
+    color = "black",
+    linewidth = 1.0
+  ) +
+  labs(
+    title = "Win Probability vs. Control Differential Per Minute",
+    x = "Control differential per minute",
+    y = "Predicted win probability"
+  )
+
+ctrl_pm_pred_plot
+```
+
+```{r}
+ggsave(
+  filename = here("reports", "final", "figs", "ctrl_pm_pred_plot.png"),
+  plot     = ctrl_pm_pred_plot,
+  width    = 8,
+  height   = 5,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+> Put the significant strike accuracies here.
+
+How does significant strike accuracy change over time for each fighter?
+
+```{r}
+library(tidyverse)
+library(lubridate)
+
+df_traj <- df %>%
+  arrange(fighter_id, date) %>%       # assumes fight_date exists
+  group_by(fighter_id) %>%
+  mutate(
+    fight_number = row_number(),            # career index
+    accuracy = sig_strikes_landed / sig_strikes_thrown
+  ) %>%
+  ungroup()
+
+```
+
+```{r}
+df_long_fighters <- df_traj %>%
+  group_by(fighter_id, fighter) %>%
+  filter(n() >= 5) %>%        # combat sports researchers often use 5 as minimum
+  ungroup()
+```
+
+```{r}
+ggplot(df_long_fighters, aes(x = fight_number, y = accuracy, group = fighter_id)) +
+  geom_line(alpha = 0.08) +
+  geom_smooth(aes(group = 1), method = "loess", se = FALSE, span = 0.7) +
+  labs(
+    title = "All fighter accuracy trajectories (≥ 5 fights)",
+    x = "Fight number",
+    y = "Observed accuracy (landed / thrown)"
+  )
+```
+
+Although individual trajectories are extremely noisy due to small sample sizes per fight, the population-level trend is stable and shows no significant time drift. This supports the assumption that fighter-specific striking accuracy is approximately stationary over fight order.
+
+```{r}
+avg_by_fightnum <- df_long_fighters %>%
+  group_by(fight_number) %>%
+  summarise(
+    mean_acc = mean(accuracy, na.rm = TRUE),
+    n_fighters = n(),
+    .groups = "drop"
+  )
+
+ggplot(avg_by_fightnum, aes(x = fight_number, y = mean_acc)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Average accuracy by fight number (fighters with ≥ 5 fights)",
+    x = "Fight number in UFC career",
+    y = "Mean observed accuracy"
+  )
+
+```
+
+For the vast majority of the data (fight numbers 1–30), the mean accuracy remains very stable, indicating no strong trend of accuracy changing over career length. Deviations in higher fight numbers are caused by tiny sample sizes and do not represent systematic non-stationarity.
+
+## Structure of the Data
+
+The structure of the data informs the data-generating process, which in turn informs our modeling choices. Bayesian hierarchical model. Partial pooling.
+
+```{r}
+library(DiagrammeR)
+
+ufc_graph <- grViz("
+digraph hierarchy {
+  graph [layout = dot, rankdir = TB]
+
+  # Node styling (default: box)
+  node [shape = box, style = filled, fillcolor = 'white',
+        fontsize = 12, fontname = Helvetica]
+
+  # Top-level node
+  UFC [label = 'UFC Population']
+
+  # Fighter level
+  F1    [label = 'Fighter 1']
+  F2    [label = 'Fighter 2']
+  Fmore [label = '...', shape = plaintext]   # ellipsis for more fighters
+  Fm    [label = 'Fighter m']
+
+  # Fight level (examples for each fighter) - circles
+  Y11 [label = 'Fight 1',       shape = circle]
+  Y21 [label = '...',           shape = circle]
+  YN1 [label = 'Fight n@_{1}',  shape = circle]
+
+  Y12 [label = 'Fight 1',       shape = circle]
+  Y22 [label = '...',           shape = circle]
+  YN2 [label = 'Fight n@_{2}',  shape = circle]
+
+  Ymore [label = '...', shape = plaintext]  # ellipsis for more fights
+
+  Y1m [label = 'Fight 1',       shape = circle]
+  Y2m [label = '...',           shape = circle]
+  YNm [label = 'Fight n@_{m}',  shape = circle]
+
+  # Edges: population -> fighters
+  UFC -> F1
+  UFC -> F2
+  UFC -> Fmore [style = dashed]   # arrow to '...' fighter node
+  UFC -> Fm
+
+  # Edges: fighters -> fights
+  F1 -> {Y11 Y21 YN1}
+  F2 -> {Y12 Y22 YN2}
+  
+  # dashed arrow to '...' fights node (implying more groups / fights)
+  Fmore -> Ymore [style = dashed]
+  
+  Fm -> {Y1m Y2m YNm}
+}
+")
+
+ufc_graph
+```
+
+```{r}
+library(DiagrammeR)
+library(DiagrammeRsvg)
+library(rsvg)
+
+svg_txt <- export_svg(ufc_graph)
+
+rsvg_png(
+  charToRaw(svg_txt),
+  here::here("reports", "final", "figs", "ufc_graph.png"),
+  width  = 2400,  
+  height = 1500    
+)
+```
+
+```{r}
+library(DiagrammeR)
+
+complete_pool_graph <- grViz("
+digraph complete_pool {
+  graph [layout = dot, rankdir = TB]
+
+  # Node styling
+  node [shape = box, style = filled, fillcolor = 'white',
+        fontsize = 12, fontname = Helvetica]
+
+  # Top-level node: single population
+  UFC [label = 'UFC Population']
+
+  # Fight level (observations) - circles
+  Y1   [label = 'Fight 1', shape = circle]
+  Y2   [label = 'Fight 2', shape = circle]
+  Ymid [label = '...',          shape = plaintext]
+  YN   [label = 'Fight N', shape = circle]
+
+  # Edges: population -> fights (no grouping structure)
+  UFC -> Y1
+  UFC -> Y2
+  UFC -> Ymid
+  UFC -> YN
+}
+")
+
+complete_pool_graph
+```
+
+```{r}
+library(DiagrammeRsvg)
+library(rsvg)
+
+# complete_pool_graph is your DiagrammeR object
+cp_svg <- export_svg(complete_pool_graph)
+
+rsvg_png(
+  charToRaw(cp_svg),
+  here::here("reports", "final", "figs", "complete_pool_graph.png"),
+  width  = 1200,   # instead of 2400
+  height = 750     # instead of 1500
+)
+
+```
+
+```{r}
+library(DiagrammeR)
+
+no_pool_graph <- grViz("
+digraph no_pool {
+  graph [layout = dot, rankdir = TB]
+
+  # Default node style
+  node [shape = box, style = filled, fillcolor = 'white',
+        fontsize = 12, fontname = Helvetica]
+
+  # Fighters (groups)
+  F1    [label = 'Fighter 1']
+  F2    [label = 'Fighter 2']
+  Fmore [label = '...', shape = plaintext]
+  Fm    [label = 'Fighter m']
+
+  # Fights for Fighter 1
+  Y11 [label = 'Fight 1',      shape = circle]
+  Y21 [label = '...',      shape = circle]
+  Y31 [label = 'Fight n@_{1}',      shape = circle]
+
+  # Fights for Fighter 2
+  Y12 [label = 'Fight 1',      shape = circle]
+  Y22 [label = '...',      shape = circle]
+  Y32 [label = 'Fight n@_{2}',      shape = circle]
+  
+  
+  Ymid [label = '...',          shape = plaintext]
+
+  # Fights for Fighter m
+  Y1m [label = 'Fight 1',      shape = circle]
+  Y2m [label = '...',      shape = circle]
+  Y3m [label = 'Fight n@_{3}',      shape = circle]
+
+  # Place fighters on same rank (horizontal row)
+  { rank = same; F1; F2; Fmore; Fm }
+
+  # Edges: each fighter only talks to their own fights
+  F1 -> {Y11 Y21 Y31}
+  F2 -> {Y12 Y22 Y32}
+  Fmore -> {Ymid}
+  Fm -> {Y1m Y2m Y3m}
+}
+")
+
+no_pool_graph
+```
+
+```{r}
+svg_txt <- export_svg(no_pool_graph)
+
+rsvg_png(
+  charToRaw(svg_txt),
+  here::here("reports", "final", "figs", "no_pool_graph.png"),
+  width  = 2400,  
+  height = 1500    
+)
+```
+
+# Model
+
+## Model Specification
+
+Population-level parameters
+
+Intercept
+
+$$
+\alpha \sim \mathcal{N}(\text{logit}(0.4), 1)
+$$
+
+Gender effect
+
+$$
+\beta_{\text{gender}} \sim \mathcal{N}(0, 0.3)
+$$
+
+Weight-class effects
+
+For each non-baseline weight class $j$:
+
+$$
+\beta_{\text{wc}, j} \sim \mathcal{N}(0, 0.3)
+$$
+
+Fighter-level random effects (varying intercepts)
+
+For each fighter $f = 1, \ldots, F$:
+
+$$
+u_f \sim \mathcal{N}(0, \sigma^2_{\text{fighter}})
+$$
+
+Fight-level random effects (varying intercepts)
+
+For each fight $k = 1, \ldots, K$:
+
+$$
+v_k \sim \mathcal{N}(0, \sigma^2_{\text{fight}})
+$$
+
+Hyperpriors
+
+$$
+\sigma_{\text{fighter}} \sim \mathcal{N}^{+}(0, 0.4)
+$$
+
+$$
+\sigma_{\text{fight}} \sim \mathcal{N}^{+}(0, 0.4)
+$$
+
+Likelihood
+
+For each observation $i$:
+
+-   $y_i$ = significant strikes landed
+
+-   $n_i$ = significant strikes thrown (attempted)
+
+-   $\text{fighter}(i), \text{fight}(i)$ = fighter and fight indices
+
+-   $\text{gender}(i)$, $\text{wc}(i)$ = covariates
+
+Linear predictor
+
+$$
+\ell_i = \alpha + \beta_{\text{gender}(i)} + \beta_{wc}(i) + u_{\text{fighter}(i)} + v_{\text{fight}(i)}
+$$
+
+Strike landing probability
+
+$$
+p_i = \text{logit}^{-1}(\ell_i) 
+$$
+
+Observed data model
+
+$$
+y_i \mid n_i, p_i \sim \text{Binomial}(n_i, p_i)
+$$
+
+Likelihood function
+
+$$
+\text{Pr}(\mathbf{y} \mid \alpha, \beta, u, v, n) = \prod_{i=1}^{N} \text{Binomial}(y_i \mid n_i,  \text{logit}^{-1}(\ell_i))
+$$
+
+Posterior distribution
+
+Let
+
+$$
+\Theta = (\alpha, \beta, u, v, \sigma_{\text{fighter}}, \sigma_{\text{fight}})
+$$
+
+be the full set of parameters.
+
+Given the data
+
+$$
+\mathcal{D} = \{y_i, n_i, \text{gender}(i), \text{weight class}(i), \text{fighter}(i), \text{fight(i)}\}_{i=1}^{N}
+$$
+
+Bayes' rule states that
+
+$$
+\text{Pr}(\Theta \mid \mathcal{D}) \propto \text{Pr}(\Theta) \times \text{Pr}(\mathcal{D} \mid \Theta)
+$$
+
+Written out fully:
+
+$$
+\underbrace{\text{Pr}(\Theta \mid \mathcal{D})}_{\text{Posterior}} \propto \underbrace{\text{Pr}(\alpha) \text{Pr}(\beta) \text{Pr}(\sigma_{\text{fighter}}) \text{Pr}(\sigma_{\text{fight}}) \Bigg[ \prod_{f=1}^{F} \text{Pr}(u_f \mid \sigma_{\text{fighter}}) \Bigg] \Bigg[\prod_{k=1}^{K} \text{Pr}(v_k \mid \sigma_{\text{fight}}) \Bigg]}_{\text{Priors}} \times \underbrace{\Bigg[ \prod_{i=1}^{N} \text{Binomial}(y_i \mid n_i, \text{logit}^{-1}(\ell_i)) \Bigg]}_{\text{Likelihood}}
+$$
+
+Posterior fighter-level accuracy
+
+To obtain a fighter's latent probability of landing a significant strike (removing fight-level randomness), we have:
+
+$$
+\theta_f = \text{logit}^{-1} \big( \alpha + \beta_{\text{gender}(f)} + \beta_{\text{wc}(f)} + u_f\big)
+$$
+
+## Compact Model Summary
+
+> Good for putting on slides.
+
+Priors and Hyperpriors
+
+$$
+\alpha \sim \mathcal{N}(\text{logit}(0.46), 1), \quad \beta_{\text{gender}} \sim \mathcal{N}(0, 0.3), \quad \beta_{\text{wc}, j} \sim \mathcal{N}(0, 0.3)
+$$
+
+$$
+u_f \sim \mathcal{N}(0, \sigma^2_{\text{fighter}}), \quad v_k \sim \mathcal{N}(0, \sigma^2_{\text{fight}})
+$$
+
+$$
+\sigma_{\text{fighter}} \sim \mathcal{N}^{+}(0, 0.4), \quad \sigma_{\text{fight}} \sim \mathcal{N}^{+}(0, 0.4)
+$$
+
+Likelihood
+
+For each observation $i = 1, \ldots, N$:
+
+$$
+\ell_i = \alpha + \beta_{\text{gender}(i)} + \beta_{wc}(i) + u_{\text{fighter}(i)} + v_{\text{fight}(i)}
+$$
+
+$$
+p_i = \text{logit}^{-1}(\ell_i)
+$$
+
+$$
+y_i \mid n_i, p_i \sim \text{Binomial}(n_i, p_i)
+$$
+
+Posterior Distribution
+
+$$
+\underbrace{\text{Pr}(\Theta \mid \mathcal{D})}_{\text{Posterior}} \propto \underbrace{\text{Pr}(\alpha) \text{Pr}(\beta) \text{Pr}(\sigma_{\text{fighter}}) \text{Pr}(\sigma_{\text{fight}}) \Bigg[ \prod_{f=1}^{F} \text{Pr}(u_f \mid \sigma_{\text{fighter}}) \Bigg] \Bigg[\prod_{k=1}^{K} \text{Pr}(v_k \mid \sigma_{\text{fight}}) \Bigg]}_{\text{Priors}} \times \underbrace{\Bigg[ \prod_{i=1}^{N} \text{Binomial}(y_i \mid n_i, \text{logit}^{-1}(\ell_i)) \Bigg]}_{\text{Likelihood}}
+$$
+
+Derived Quantity: Fighter-level Accuracy
+
+$$
+\theta_f = \text{logit}^{-1} \big( \alpha + \beta_{\text{gender}(f)} + \beta_{\text{wc}(f)} + u_f\big)
+$$
+
+## Generative Story
+
+The model assumes that every fighter has an underlying tendency to land significant strikes, and every fight has its own quirks that make landing either easier or harder than usual. We begin by imagining a baseline level of strike landing log odds for the baseline category fighter, which in this model is a male Bantamweight fighter in an average fight. Gender and weight class then shift this baseline up or down in systematic ways, holding the other predictor constant.
+
+In addition to these population-level shifts, each fighter receives their own deviation that captures how much more or less likely they are to land strikes compared to fighters of the same gender and weight class. Each fight also receives its own deviation that reflects the unpredictable circumstances of that particular matchup, such as style interactions, pacing, or contextual conditions.
+
+For each fighter in each fight, these components are added together on the log odds scale and transformed into a probability that a strike attempt will land in that specific context. Finally, the observed number of landed strikes is generated by drawing from a binomial distribution using this probability and the number of strikes attempted. Bayesian inference then uses the observed data to update our beliefs about fighter-level tendencies, fight-level contextual variation, and the overall influence of gender and weight class on strike landing probability.
+
+### Summary of the Generative Model
+
+1.  Draw a global baseline log odds of landing a significant strike, representing the baseline category fighter (male Bantamweight) in an average fight.
+2.  Draw systematic effects for gender and weight class, each representing how those predictors move up or down, holding the other predictor constant.
+3.  Draw fighter-specific log-odds deviations, which represent how much each fighter tends to land strikes more or less often than expected based on gender and weight class alone.
+4.  Draw fight-specific log-odds deviations, which represent the contextual quirks of each fight that make landing strikes easier or harder for everyone in that fight.
+5.  For each fighter-fight observation:
+    -   Sum the baseline, fixed effects, fighter deviation, and fight deviation to create the linear predictor $\ell_i$.
+    -   Transform $\ell_i$ to a significant strike landing probability $p_i = \text{logit}^{-1}(\ell_i)$.
+    -   Generate the observed significant strikes landed $y_i$ from a Binomial distribution with parameters $n_i$ (significant strike attempts) and $p_i$.
+
+This defines the full joint distribution over all parameters and data.
+
+Bayesian inference conditions this generative story on the observed data to obtain the posterior distribution.
+
+## Model Building
+
+Build the model.
+
+```{r}
+# Model
+formula_c <- bf(
+  sig_strikes_landed | trials(sig_strikes_thrown) ~ 
+    1 + gender + weight_class + 
+    (1 | fighter_id) + 
+    (1 | fight_id)
+)
+```
+
+```{r}
+# Priors
+mu0 <- qlogis(0.4)  # baseline mean on logit scale
+
+priors_c <- c(
+  # Intercept
+  set_prior(paste0("normal(", mu0, ", 1)"), class = "Intercept"),
+
+  # Gender, weight class effects (fixed effects)
+  set_prior("normal(0, 0.3)", class = "b"),
+
+  # Fighter variation
+  set_prior("normal(0, 0.4)", class = "sd", group = "fighter_id"),
+
+  # Fight variation
+  set_prior("normal(0, 0.4)", class = "sd", group = "fight_id")
+)
+```
+
+## Prior Predictive Simulation
+
+Before fitting the model to data, I performed a prior predictive simulation to check whether the chosen priors produce plausible strike-landing probabilities and reasonable variation across fighters and fights. The idea is to draw parameters entirely from the priors, generate synthetic data from the model, and verify that the implied distributions of accuracy are neither unrealistically narrow nor overly extreme. This step ensures that the priors encode weak but sensible domain knowledge (for example, that typical UFC striking accuracy is around 40 to 50 percent) and that the hierarchical standard deviation priors allow meaningful variation without permitting pathological values. Prior predictive checking confirms that the model is capable of generating realistic UFC-like data before it ever sees the real observations.
+
+```{r}
+# Prior Predictive Check
+fit_prior_c2 <- brm(
+  formula = formula_c,
+  data = df,
+  family = binomial(),
+  prior = priors_c,
+  sample_prior = "only",
+  iter = 1000,
+  chains = 2,
+  cores = 2,
+  backend = getOption("brms.backend"),
+  seed = 1738
+)
+```
+
+## Computational Implementation
+
+Fit the model.
+
+```{r}
+fit_c <- brm(
+  formula = formula_c,
+  data = df,
+  family = binomial(),
+  prior = priors_c,
+  sample_prior = "yes",   # include prior draws in the fit object
+  iter = 2000,
+  warmup = 1000,
+  chains = 4,
+  cores = 4,
+  backend = getOption("brms.backend"),  # respecting your cmdstanr/rstan settings
+  seed = 1738,
+  control = list(adapt_delta = 0.95)    # reduces divergences in logistic models
+)
+```
+
+## Fitting and Diagnostics
+
+## Model Evaluation
+
+# Results
+
+### Posterior Analysis
+
+```{r}
+#' Compute fighter-level latent accuracy theta_f from a brms fit
+#'
+#' @param fit   A brmsfit object (e.g., fit_c)
+#' @param data  The data frame used to fit the model (must contain
+#'              fighter_id, gender, weight_class)
+#' @param cred  Credible interval width (default 0.89 for 89 percent CI)
+#' @param min_fights Minimum number of fights required to keep a fighter
+#'                   in the output (default 0 = keep all)
+#'
+#' @return A data.frame with one row per fighter:
+#'         fighter_id, gender, weight_class, n_rows,
+#'         mean, median, lower, upper
+get_theta <- function(fit, data, cred = 0.89, min_fights = 0) {
+  stopifnot("fighter_id" %in% names(data))
+  stopifnot("gender" %in% names(data))
+  stopifnot("weight_class" %in% names(data))
+
+  # 1) One row per fighter with covariates
+  fighters_nd <- data %>%
+    dplyr::distinct(fighter_id, gender, weight_class) %>%
+    dplyr::arrange(fighter_id)
+
+  # Optional: count how many rows (appearances) each fighter has
+  fighter_counts <- data %>%
+    dplyr::count(fighter_id, name = "n_rows")
+
+  # 2) Posterior linear predictor on log odds scale
+  #    Include only fighter random effects, exclude fight_id
+  lp_fighter <- brms::posterior_linpred(
+    fit,
+    newdata   = fighters_nd,
+    re_formula = ~(1 | fighter_id),
+    transform = FALSE
+  )
+  # lp_fighter: draws x F matrix
+
+  # 3) Convert log odds to probability scale to get theta_f draws
+  theta_draws <- plogis(lp_fighter)
+
+  # 4) Summarize per fighter
+  lower_prob <- (1 - cred) / 2
+  upper_prob <- 1 - lower_prob
+
+  theta_summary <- apply(theta_draws, 2, function(x) {
+    c(
+      mean   = mean(x),
+      median = stats::median(x),
+      lower  = stats::quantile(x, lower_prob),
+      upper  = stats::quantile(x, upper_prob)
+    )
+  })
+
+  theta_summary <- t(theta_summary)
+  theta_summary <- as.data.frame(theta_summary)
+
+  # 5) Attach fighter metadata
+  theta_summary$fighter_id   <- fighters_nd$fighter_id
+  theta_summary$gender       <- fighters_nd$gender
+  theta_summary$weight_class <- fighters_nd$weight_class
+
+  # Attach counts and maybe filter by min_fights
+  theta_summary <- theta_summary %>%
+    dplyr::left_join(fighter_counts, by = "fighter_id")
+
+  if (min_fights > 0) {
+    theta_summary <- theta_summary %>%
+      dplyr::filter(n_rows >= min_fights)
+  }
+
+  # Reorder columns for readability
+  theta_summary <- theta_summary %>%
+    dplyr::select(
+      fighter_id, gender, weight_class, n_rows,
+      mean, median, lower, upper
+    ) %>%
+    dplyr::arrange(dplyr::desc(median))
+
+  theta_summary
+}
+
+```
+
+Likelihood
+
+$$
+y_i \mid n_i, p_i \sim \text{Binomial}(n_i, p_i)
+$$
+
+$$
+\text{logit}(p_i) =\alpha + \beta_{\text{gender}(i)} + \beta_{\text{wc}(i)}+ u_{\text{fighter}(i)} + v_{\text{fight}(i)}
+$$
+
+Random effects\
+
+$$
+u_f \sim \mathcal{N}(0, \sigma_{\text{fighter}}^2),\quad v_k \sim \mathcal{N}(0, \sigma_{\text{fight}}^2)
+$$
+
+$$
+\sigma_{\text{fighter}}, \sigma_{\text{fight}} \sim \mathcal{N}^+(0, 0.4)
+$$
+
+Priors
+
+$$
+\alpha \sim \mathcal{N}(\text{logit}(0.46), 1),\quad\beta_{\text{gender}}, \beta_{\text{wc}} \sim \mathcal{N}(0, 0.3)
+$$
+
+Derived Quantity
+
+$$
+\theta_f =\text{logit}^{-1}\big(\alpha + \beta_{\text{gender}(f)} + \beta_{\text{wc}(f)} + u_f\big)
+$$

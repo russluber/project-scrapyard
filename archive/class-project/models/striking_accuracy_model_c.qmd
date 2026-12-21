@@ -1,0 +1,805 @@
+---
+title: "Bayesian Multilevel Striking Accuracy Model 3"
+author: "Russel Luber"
+format: html
+editor: visual
+---
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse) # data wrangling + ggplot2
+  library(here) # folder management + file i/o
+  library(brms) # model specification and fitting
+  library(bayesplot) # diagnostic and posterior plots
+  library(posterior) # work with draws, Rhat, ESS, summaries
+  library(loo) # PSIS-LOO, WAIC, model comparison
+  library(tidybayes) # tidyverse-friendly posterior wrangling
+})
+```
+
+```{r}
+df <- read_rds(here("data", "model", "striking_df.rds"))
+```
+
+## Bayesian Workflow
+
+The [Bayesian workflow](https://arxiv.org/abs/2011.01808) is an iterative process of conducting Bayesian inference. It can be roughly divided into 8 stages to nonlinearly cycle through.
+
+::: {.callout-tip title="Bayesian Workflow"}
+1.  **Conceptual model building**: Translate domain knowledge into statistical assumptions.
+2.  **Prior predictive simulation**: Check if priors generate reasonable data.
+3.  **Computational implementation**: Code the model and ensure it runs.
+4.  **Fitting and diagnostics**: Estimate parameters and check convergence.
+5.  **Model evaluation**: Assess model fit using posterior predictive checks.
+6.  **Model comparison**: Compare alternative models systematically.
+7.  **Model expansion or simplification**: Iterate based on findings.
+8.  **Decision analysis**: Use the model for predictions or decisions.
+:::
+
+### Research Question
+
+> Controlling for gender and weight class, how accurate are UFC fighters? What is the variation in their striking accuracies?
+
+Striking accuracy coded as the ratio between the number of significant strikes landed and the number of significant strikes thrown across their fights.
+
+## Model Summary
+
+Hyperpriors:
+
+$$\alpha \sim \mathcal{N}(\text{logit}(0.4), 1^2)$$
+
+$$\sigma_{\text{fighter}} \sim \text{HalfNormal}(0, 0.4^2)$$
+
+$$\sigma_{\text{fight}} \sim \text{HalfNormal}(0, 0.4^2)$$
+
+Population-level predictors:
+
+$$\beta_{\text{gender}} \sim \mathcal{N}(0,\,0.5^2)$$
+
+For weight class levels (j = 1, \ldots, w-1) (one baseline omitted):
+
+$$\beta_{\text{wc},\,j} \sim \mathcal{N}(0,\,0.5^2)$$
+
+Varying effects:
+
+$$u_f \sim \mathcal{N}(0,\ \sigma_{\text{fighter}}^2), \quad f = 1,\ldots,F$$
+
+$$v_k \sim \mathcal{N}(0,\ \sigma_{\text{fight}}^2), \quad k = 1,\ldots,K$$
+
+Observation level:
+
+$$\eta_i = \alpha + \beta_{\text{gender}(i)} + \beta_{\text{wc}(i)} + u_{\text{fighter(i)}} + v_{\text{fight(i)}}, \quad i = 1, \ldots, N$$
+
+$$p_i = \text{logit}^{-1}(\eta_i)$$
+
+$$y_i \mid n_i, p_i \sim \text{Binomial}(n_i,\, p_i)$$
+
+## Model Building
+
+```{r}
+# Model C formula: gender + weight_class as population-level predictors
+formula_c <- bf(
+  sig_strikes_landed | trials(sig_strikes_thrown) ~ 
+    1 + gender + weight_class + 
+    (1 | fighter_id) + 
+    (1 | fight_id)
+)
+```
+
+```{r}
+mu0 <- qlogis(0.4)  # baseline mean on logit scale
+
+priors_c <- c(
+  # Baseline intercept alpha
+  set_prior(paste0("normal(", mu0, ", 1)"), class = "Intercept"),
+  
+  # Population-level effects: gender, weight_class coefficients
+  set_prior("normal(0, 0.5)", class = "b"),
+  
+  # Fighter-level varying intercept SD
+  set_prior("student_t(3, 0, 2.5)", class = "sd", group = "fighter_id"),
+  
+  # Fight-level varying intercept SD
+  set_prior("student_t(3, 0, 2.5)", class = "sd", group = "fight_id")
+)
+
+```
+
+## Prior Predictive Simulation
+
+```{r}
+fit_prior_c <- brm(
+  formula = formula_c,
+  data = df,
+  family = binomial(),
+  prior = priors_c,
+  sample_prior = "only",
+  iter = 1000,
+  chains = 2,
+  cores = 2,
+  backend = getOption("brms.backend"),
+  seed = 1738
+)
+```
+
+What does the prior think about how significant strike accuracies are distributed? That is, before looking at the data, what does the model expect in terms of accuracies?
+
+Turn `fit_prior_c` into fake significant strikes and significant strike accuracies i.e. simulate the implications of the priors.
+
+```{r}
+# Prior predictive draws for y (landed strikes)
+y_prior_c <- posterior_predict(fit_prior_c)  
+# matrix: draws x observations
+
+# Convert to prior predictive accuracy (landed / thrown)
+prior_acc_c <- sweep(y_prior_c, 2, df$sig_strikes_thrown, "/")
+```
+
+Overall histogram of prior predictive significant strike accuracies:
+
+```{r}
+prior_acc_c |>
+  as_tibble() |>
+  pivot_longer(everything(), values_to = "acc") |>
+  ggplot(aes(x = acc)) +
+  geom_histogram(binwidth = 0.02) +
+  labs(
+    title = "Model C: prior predictive distribution of strike accuracy",
+    x = "Accuracy (landed / thrown)",
+    y = "Count across draws and fights"
+  )
+
+```
+
+```{r}
+library(tidybayes)
+
+# Attach df info to each column index
+prior_acc_long <- prior_acc_c |>
+  as_tibble() |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "obs_id",
+    values_to = "acc"
+  ) |>
+  mutate(
+    obs_index = as.integer(str_remove(obs_id, "^V")),
+    gender = df$gender[obs_index]
+  )
+
+prior_acc_long |>
+  ggplot(aes(x = acc, fill = gender)) +
+  geom_histogram(binwidth = 0.02, position = "identity", alpha = 0.4) +
+  facet_wrap(~ gender) +
+  labs(
+    title = "Model C: prior predictive accuracy by gender",
+    x = "Accuracy",
+    y = "Count"
+  )
+
+```
+
+```{r}
+prior_acc_wc <- prior_acc_c |>
+  as_tibble() |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "obs_id",
+    values_to = "acc"
+  ) |>
+  mutate(
+    obs_index = as.integer(str_remove(obs_id, "^V")),
+    weight_class = df$weight_class[obs_index]
+  )
+
+prior_acc_wc |>
+  ggplot(aes(x = acc)) +
+  geom_histogram(binwidth = 0.05) +
+  facet_wrap(~ weight_class) +
+  labs(
+    title = "Model C: prior predictive accuracy by weight class",
+    x = "Accuracy",
+    y = "Count"
+  )
+
+```
+
+Let's fix our priors:
+
+```{r}
+priors_c <- c(
+  # Intercept
+  set_prior(paste0("normal(", mu0, ", 1)"), class = "Intercept"),
+
+  # Gender, weight class effects (fixed effects)
+  set_prior("normal(0, 0.3)", class = "b"),
+
+  # Fighter variation
+  set_prior("normal(0, 0.4)", class = "sd", group = "fighter_id"),
+
+  # Fight variation
+  set_prior("normal(0, 0.4)", class = "sd", group = "fight_id")
+)
+```
+
+```{r}
+fit_prior_c2 <- brm(
+  formula = formula_c,
+  data = df,
+  family = binomial(),
+  prior = priors_c,
+  sample_prior = "only",
+  iter = 1000,
+  chains = 2,
+  cores = 2,
+  backend = getOption("brms.backend"),
+  seed = 1738
+)
+```
+
+With this new prior, it's time to interrogate what these priors imply.
+
+### Overall prior predictive accuracy
+
+```{r}
+# Prior predictive draws for landed strikes
+y_prior_c2 <- posterior_predict(fit_prior_c2)  # draws x observations
+
+# Convert to accuracy
+prior_acc_c2 <- sweep(y_prior_c2, 2, df$sig_strikes_thrown, "/")
+
+prior_acc_c2 |>
+  as_tibble() |>
+  pivot_longer(everything(), values_to = "acc") |>
+  ggplot(aes(x = acc)) +
+  geom_histogram(binwidth = 0.02) +
+  labs(
+    title = "Model C (tuned priors): prior predictive distribution of strike accuracy",
+    x = "Accuracy (landed / thrown)",
+    y = "Count across draws and fights"
+  )
+```
+
+Still has a big spike at 0.0 and some at 1.0, but this is a function of small sample sizes in the number of significant strikes thrown $n$ across the fights.
+
+```{r}
+prior_acc_c2_df <- prior_acc_c2 |>
+  as_tibble() |>
+  pivot_longer(everything(), values_to = "acc") |>
+  mutate(obs_index = as.integer(str_remove(name, "^V"))) |>
+  filter(df$sig_strikes_thrown[obs_index] > 5)
+
+ggplot(prior_acc_c2_df, aes(x = acc)) +
+  geom_histogram(binwidth = 0.02) +
+  labs(
+    title = "Prior predictive accuracy (n > 5)",
+    x = "Accuracy",
+    y = "Count"
+  )
+
+```
+
+Looks more reasonable now. Still some 0.0 accuracies and 1.0 but better.
+
+### Prior for baseline accuracy from $\alpha$
+
+```{r}
+library(posterior)
+
+draws_prior_c2 <- as_draws_df(fit_prior_c2)
+
+draws_prior_c2 |>
+  transmute(p_alpha = plogis(b_Intercept)) |>
+  ggplot(aes(x = p_alpha)) +
+  geom_density() +
+  coord_cartesian(xlim = c(0, 1)) +
+  labs(
+    title = "Model C (tuned priors): prior for baseline strike accuracy",
+    x = "Baseline accuracy p",
+    y = "Density"
+  )
+
+```
+
+Looks about right. UFC-wide baseline accuracy is weakly-informed, centered around 0.4 or so.
+
+### Prior predictive accuracy split by gender
+
+$\beta_{\text{gender}}$ prior predictive distribution
+
+```{r}
+prior_acc_gender_c2 <- prior_acc_c2 |>
+  as_tibble() |>
+  pivot_longer(cols = everything(), values_to = "acc") |>
+  mutate(
+    obs_index = as.integer(str_remove(name, "^V")),
+    gender = df$gender[obs_index]
+  )
+
+ggplot(prior_acc_gender_c2, aes(x = acc)) +
+  geom_histogram(binwidth = 0.03) +
+  facet_wrap(~ gender) +
+  labs(
+    title = "Prior predictive accuracy by gender",
+    x = "Accuracy",
+    y = "Count"
+  )
+
+```
+
+Makes sense that the women's division is much flatter. Women's MMA has only been a thing in the UFC post 2013. A consequence of sample-size imbalance.
+
+```{r}
+ggplot(prior_acc_gender_c2, aes(x = acc)) +
+  geom_density() +
+  facet_wrap(~ gender) +
+  labs(
+    title = "Prior predictive accuracy by gender (density)",
+    x = "Accuracy",
+    y = "Density"
+  )
+
+```
+
+### Prior predictive accuracy split by weight class
+
+$$\beta_{\text{wc}}$$
+
+Prior predictive distribution.
+
+```{r}
+prior_acc_wc_c2 <- prior_acc_c2 |>
+  as_tibble() |>
+  pivot_longer(cols = everything(), values_to = "acc") |>
+  mutate(
+    obs_index = as.integer(str_remove(name, "^V")),
+    weight_class = df$weight_class[obs_index]
+  )
+
+ggplot(prior_acc_wc_c2, aes(x = acc)) +
+  geom_histogram(binwidth = 0.04) +
+  facet_wrap(~ weight_class) +
+  labs(
+    title = "Prior predictive accuracy by weight class",
+    x = "Accuracy",
+    y = "Count"
+  )
+
+```
+
+Priors for each weight class looks good.
+
+## Computational Implementation
+
+Fit the model.
+
+```{r}
+fit_c <- brm(
+  formula = formula_c,
+  data = df,
+  family = binomial(),
+  prior = priors_c,
+  sample_prior = "yes",   # include prior draws in the fit object
+  iter = 2000,
+  warmup = 1000,
+  chains = 4,
+  cores = 4,
+  backend = getOption("brms.backend"),  # respecting your cmdstanr/rstan settings
+  seed = 1738,
+  control = list(adapt_delta = 0.95)    # reduces divergences in logistic models
+)
+
+```
+
+Model was fit successfully.
+
+Save `fit_prior_c2` and `fit_c` for reproducibility.
+
+```{r}
+# out_dir <- here("models", "fits")
+# dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+# 
+# 
+# saveRDS(fit_prior_c2, here("models", "fits", "fit_prior_c.rds"))
+# saveRDS(fit_c, here("models", "fits", "fit_c.rds"))
+```
+
+## Fitting and Diagnostics
+
+```{r}
+summary(fit_c)
+```
+
+Model C shows that the baseline UFC striking accuracy is around 42 percent. Women tend to land about 4–6 percentage points more strikes than men. Heavier weight classes (especially Heavyweight and Light Heavyweight) also show higher striking accuracy, while the lighter divisions (Flyweight, Strawweight) show slightly lower accuracy. Fighters vary around their group mean by about ±10 percentage points, and fights themselves vary in difficulty by similar amounts. These effects are well-estimated with strong convergence diagnostics.
+
+Just to confirm, what do the trace plots look like?
+
+```{r}
+# 1. Posterior draws as a data frame
+post_c <- as_draws_df(fit_c)
+
+# 2. Labeller that returns plotmath expressions
+variable_labeller <- function(x) {
+  lapply(x, function(v) {
+    switch(
+      v,
+      "b_Intercept"              = bquote(alpha),
+      "b_genderWomen"            = bquote(beta[Women]),
+      "sd_fighter_id__Intercept" = bquote(sigma[fighter]),
+      "sd_fight_id__Intercept"   = bquote(sigma[fight]),
+      v  # fallback: just show the raw name
+    )
+  })
+}
+
+# 3. Trace plots with Greek labels
+mcmc_trace(
+  post_c,
+  pars = c(
+    "b_Intercept",
+    "b_genderWomen",
+    "sd_fighter_id__Intercept",
+    "sd_fight_id__Intercept"
+  ),
+  facet_args = list(
+    labeller = labeller(variable = variable_labeller)
+  )
+)
+
+```
+
+## Model Evaluation
+
+Posterior predictive checks.
+
+### Overall Strike Accuracy PPC
+
+```{r}
+pp_check(fit_c, ndraws = 100)
+```
+
+Nice. It recovers the posterior really well.
+
+More explicit version:\
+
+```{r}
+yrep_c <- posterior_predict(fit_c, draws = 200)
+
+acc_rep <- sweep(yrep_c, 2, df$sig_strikes_thrown, "/")
+acc_obs <- df$sig_strikes_landed / df$sig_strikes_thrown
+
+tibble(obs = acc_obs) |>
+  ggplot(aes(x = obs)) +
+  geom_histogram(binwidth = 0.02, fill = "gray70") +
+  geom_histogram(data = as_tibble(acc_rep) |> pivot_longer(everything(), values_to = "acc"),
+                 aes(x = acc), binwidth = 0.02, fill = "blue", alpha = 0.2) +
+  labs(
+    title = "Posterior Predictive Check: Overall accuracy",
+    x = "Accuracy (landed/thrown)",
+    y = "Count"
+  )
+
+```
+
+Structure of the dataset leads to those small spikes at 0.0 and 1.0.
+
+### PPC by Gender
+
+```{r}
+acc_rep_long <- as_tibble(acc_rep) |>
+  pivot_longer(everything(), names_to = "draw", values_to = "acc") |>
+  mutate(obs_index = as.integer(str_remove(draw, "V"))) |>
+  mutate(gender = df$gender[obs_index])
+```
+
+```{r}
+acc_rep_long |>
+  ggplot(aes(x = acc)) +
+  geom_histogram(binwidth = 0.03, fill = "blue", alpha = 0.2) +
+  geom_histogram(data = tibble(acc = acc_obs, gender = df$gender),
+                 aes(x = acc), binwidth = 0.03, fill = "gray70") +
+  facet_wrap(~ gender) +
+  labs(
+    title = "PPC: Strike accuracy by gender",
+    x = "Accuracy",
+    y = "Count"
+  )
+
+```
+
+### PPC by Weight Class
+
+```{r}
+acc_rep_long <- acc_rep_long |>
+  mutate(weight_class = df$weight_class[obs_index])
+
+acc_rep_long |>
+  ggplot(aes(x = acc)) +
+  geom_density(fill = "blue", alpha = 0.2) +
+  geom_density(data = tibble(acc = acc_obs, weight_class = df$weight_class),
+               aes(x = acc), fill = "gray70", alpha = 0.5) +
+  facet_wrap(~ weight_class, scales = "free_y") +
+  labs(
+    title = "PPC: Strike accuracy by weight class",
+    x = "Accuracy",
+    y = "Density"
+  )
+
+```
+
+Good enough.
+
+### PPC on Fighter Random Effects
+
+$$u_f \sim \mathcal{N}(0, \sigma^2_{\text{fighter}})$$
+
+```{r}
+library(tidybayes)
+
+# posterior of fighter random intercepts
+fighter_re <- fit_c |>
+  spread_draws(r_fighter_id[fighter_id, term]) |>
+  filter(term == "Intercept")
+
+# compute posterior mean per fighter
+fighter_re_summary <- fighter_re |>
+  group_by(fighter_id) |>
+  summarise(
+    mean_u = mean(r_fighter_id),
+    lower = quantile(r_fighter_id, 0.1),
+    upper = quantile(r_fighter_id, 0.9)
+  )
+```
+
+```{r}
+fighter_re |>
+  ggplot(aes(x = r_fighter_id)) +
+  geom_density(fill = "steelblue", alpha = 0.5) +
+  labs(
+    title = "Posterior distribution of fighter-level effects",
+    x = "u_f (fighter offset on logit scale)",
+    y = "Density"
+  )
+
+```
+
+### PPC on Fight Random Effects
+
+$$v_k \sim \mathcal{N}(0, \sigma^2_{\text{fight}})$$
+
+```{r}
+fight_re <- fit_c |>
+  spread_draws(r_fight_id[fight_id, term]) |>
+  filter(term == "Intercept")
+
+fight_re |>
+  ggplot(aes(x = r_fight_id)) +
+  geom_density(fill = "darkred", alpha = 0.5) +
+  labs(
+    title = "Posterior distribution of fight-level effects",
+    x = "v_k (fight offset on logit scale)",
+    y = "Density"
+  )
+
+```
+
+### Fitted vs. Observed Accuracy (Calibration)
+
+Check how well posterior expected accuracies match observed accuracies.
+
+```{r}
+# posterior predicted probabilities
+posterior_p <- posterior_linpred(fit_c, transform = TRUE)
+
+# posterior mean probability for each observation
+p_mean <- colMeans(posterior_p)
+
+obs_acc <- df$sig_strikes_landed / df$sig_strikes_thrown
+
+tibble(
+  observed = obs_acc,
+  fitted = p_mean
+) |>
+  ggplot(aes(x = fitted, y = observed)) +
+  geom_point(alpha = 0.2) +
+  geom_abline(slope = 1, intercept = 0, color = "red") +
+  labs(
+    title = "Posterior mean fitted accuracy vs. observed accuracy",
+    x = "Posterior mean accuracy (p_i)",
+    y = "Observed accuracy (y_i / n_i)"
+  )
+
+```
+
+You want:
+
+- A cloud roughly along the diagonal
+
+- High variance when n is small
+
+- Shrinkage toward center for small-n observations
+
+- Less scatter for large-n observations (because the likelihood is more informative)
+
+### PPC of Significant Strikes Landed
+
+Check whether the model reproduces how many strikes fighters land numerically.
+
+```{r}
+yrep <- posterior_predict(fit_c, draws = 200)
+
+tibble(
+  observed = df$sig_strikes_landed
+) |>
+  ggplot(aes(x = observed)) +
+  geom_histogram(binwidth = 1, fill = "gray70") +
+  geom_histogram(data = tibble(y = as.vector(yrep)),
+                 aes(x = y),
+                 binwidth = 1,
+                 fill = "blue",
+                 alpha = 0.3) +
+  labs(
+    title = "Posterior predictive check: raw strikes landed (y)",
+    x = "Strikes landed",
+    y = "Count"
+  )
+
+```
+
+## Posterior Analysis and Interpretation
+
+```{r}
+pop <- fixef(fit_c)
+pop
+```
+
+These are log-odds coefficients.
+
+```{r}
+alpha <- pop["Intercept", "Estimate"]
+plogis(alpha)
+```
+
+The baseline predicted significant strike accuracy is about 42% for a man in the (reference) bantamweight weight class with average fighter ability and average fight conditions.
+
+```{r}
+plogis(alpha + pop["genderWomen", "Estimate"]) - plogis(alpha)
+```
+
+Women have about a 5.1 percentage points higher significant strike accuracy than men after controlling for fight-level randomness , fight-level randomness, and weight class.
+
+```{r}
+fighter_RE <- ranef(fit_c, summary = TRUE)$fighter_id[, , "Intercept"]
+
+head(fighter_RE)
+```
+
+```{r}
+library(tidyverse)
+
+fighter_effects <- as_tibble(fighter_RE, rownames = "fighter_id")
+head(fighter_effects)
+```
+
+```{r}
+fighter_effects %>%
+  ggplot(aes(x = Estimate)) +
+  geom_density(fill = "steelblue", alpha = 0.5) +
+  labs(
+    title = "Posterior fighter-level effects u_f",
+    x = "u_f (logit scale, deviation from baseline)",
+    y = "Density"
+  )
+```
+
+```{r}
+fight_RE <- ranef(fit_c, summary = TRUE)$fight_id[, , "Intercept"]
+
+head(fight_RE)
+```
+
+```{r}
+fight_effects <- as_tibble(fight_RE, rownames = "fight_id")
+
+fight_effects %>%
+  ggplot(aes(x = Estimate)) +
+  geom_density(fill = "darkred", alpha = 0.5) +
+  labs(
+    title = "Posterior fight-level effects v_k",
+    x = "v_k (logit scale, fight deviation)",
+    y = "Density"
+  )
+```
+
+```{r}
+library(dplyr)
+
+fighters_ref <- df %>%
+  group_by(fighter_id) %>%
+  slice(1) %>%              # one row per fighter
+  ungroup() %>%
+  select(fighter_id, gender, weight_class) %>%
+  mutate(
+    fighter_id   = factor(fighter_id,   levels = levels(df$fighter_id)),
+    gender       = factor(gender,       levels = levels(df$gender)),
+    weight_class = factor(weight_class, levels = levels(df$weight_class))
+  )
+```
+
+```{r}
+library(tidyverse)
+library(tidybayes)
+
+# Lookup: fighter covariates
+fighter_cov <- df %>%
+  distinct(fighter_id, fighter, gender, weight_class)
+
+# Fighter-level posterior draws for Model C
+fighter_draws_c <- fit_c %>%
+  spread_draws(
+    b_Intercept,
+    b_genderWomen,
+    `b_weight_classCatchweight`,
+    `b_weight_classFeatherweight`,
+    `b_weight_classFlyweight`,
+    `b_weight_classHeavyweight`,
+    `b_weight_classLightHeavyweight`,   # <- no space here
+    `b_weight_classLightweight`,
+    `b_weight_classMiddleweight`,
+    `b_weight_classStrawweight`,
+    `b_weight_classWelterweight`,
+    r_fighter_id[fighter_id, term]
+  ) %>%
+  filter(term == "Intercept") %>%
+  left_join(fighter_cov, by = "fighter_id") %>%
+  mutate(
+    gender_effect = if_else(gender == "Women", b_genderWomen, 0),
+    wc_effect = case_when(
+      weight_class == "Catchweight"        ~ b_weight_classCatchweight,
+      weight_class == "Featherweight"      ~ b_weight_classFeatherweight,
+      weight_class == "Flyweight"          ~ b_weight_classFlyweight,
+      weight_class == "Heavyweight"        ~ b_weight_classHeavyweight,
+      weight_class == "Light Heavyweight"  ~ b_weight_classLightHeavyweight,  # <- matches df level
+      weight_class == "Lightweight"        ~ b_weight_classLightweight,
+      weight_class == "Middleweight"       ~ b_weight_classMiddleweight,
+      weight_class == "Strawweight"        ~ b_weight_classStrawweight,
+      weight_class == "Welterweight"       ~ b_weight_classWelterweight,
+      TRUE ~ 0   # baseline (whatever weight class was omitted, probably Bantamweight)
+    ),
+    theta_f = b_Intercept + gender_effect + wc_effect + r_fighter_id,
+    p_f     = plogis(theta_f)
+  )
+```
+
+```{r}
+fighter_counts <- df %>%
+  count(fighter_id, name = "n_fights")
+```
+
+```{r}
+fighter_summary_c2 <- fighter_summary_c %>%
+  left_join(fighter_counts, by = "fighter_id")
+```
+
+```{r}
+library(forcats)
+library(ggplot2)
+
+top10_min5 <- fighter_summary_c2 %>%
+  filter(n_fights >= 5) %>%          # <-- change this threshold as you like
+  arrange(desc(p_f)) %>%
+  slice_head(n = 10) %>%
+  mutate(fighter = fct_reorder(fighter, p_f))
+```
+
+```{r}
+ggplot(top10_min5, aes(x = fighter, y = p_f)) +
+  geom_errorbar(aes(ymin = .lower, ymax = .upper), width = 0) +
+  geom_point(size = 2) +
+  coord_flip() +
+  labs(
+    title = "Top 10 fighters by modeled striking accuracy (min 5 UFC fights)",
+    x = "Fighter",
+    y = "Posterior mean accuracy p_f (94% CI)"
+  )
+```

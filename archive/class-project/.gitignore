@@ -1,0 +1,26 @@
+# Preserve archival source and previously published artifacts in Git.
+# Local workspaces, cached fits, draft renders and copied input data stay local.
+*
+!*/
+!/.gitignore
+!/README.md
+!/.here
+!/.Rprofile
+!/DESCRIPTION
+!/renv.lock
+!/_quarto.yml
+!/renv/.gitignore
+!/renv/activate.R
+!/renv/settings.json
+!/eda/eda.Rmd
+!/eda/eda.html
+!/figs/*.png
+!/models/*.qmd
+!/models/fits/README.md
+!/reports/final/*.qmd
+!/reports/final/final_report.pdf
+!/reports/midterm/*.qmd
+!/scripts/striking_accuracy/*.R
+!/data/model/striking_df.csv
+!/data/model/striking_df.rds
+!/data/model/win_perf_diffs_df.rds

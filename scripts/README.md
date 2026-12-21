@@ -6,20 +6,14 @@ and produces the cleaned, analysis-ready fight and fighter datasets.
 Rerun it whenever new UFC events have happened — the scrapers are
 cache-first and only fetch what's new.
 
-The pipeline has two parts:
-
-- **Core data pipeline (`00`–`02`)** — scrape → clean. General-purpose;
-  run by `run_pipeline.R`. This is what you rerun to refresh the data.
-- **Research-question steps (`scripts/striking_accuracy/`)** — build model
-  datasets and fit the model for the current report. These are specific to
-  that research question, so they live in their own subfolder and are
-  **not** part of `run_pipeline.R`; run them directly when working on that
-  analysis. Future research questions get their own sibling subfolders.
+The core pipeline (`00`–`02`) runs through `run_pipeline.R`. Each active
+research project consumes the shared datasets and maintains its analysis
+scripts under [`research/`](../research/README.md).
 
 ## Requirements
 
 - **R** with the project packages (rvest, dplyr/tidyr/readr/stringr/purrr,
-  lubridate; brms for the model-fitting step).
+  lubridate, xml2, and here).
 - **A headless browser + `chromote`.** ufcstats.com serves a JavaScript
   anti-bot challenge to plain HTTP clients, so the scrapers (stages 00 and
   01) drive a headless **Chromium-based browser** via the `chromote`
@@ -28,9 +22,8 @@ The pipeline has two parts:
   - Needs Chrome or Edge installed. The scrapers auto-detect common
     Chrome/Edge paths; to force a specific one, set the `CHROMOTE_CHROME`
     environment variable to the browser executable.
-- The non-scraping steps (`02_clean_fight_data.R` and the
-  `striking_accuracy/` scripts) need no browser — they only read local
-  files, so `--no-scrape` runs work without chromote.
+- The cache-parsing and cleaning steps read local files and need no browser.
+  Both `--no-scrape` and `--reparse-cache` runs work without chromote.
 
 ## Quick start
 
@@ -48,14 +41,6 @@ Rscript scripts/run_pipeline.R --no-scrape   # rebuild clean data from existing 
 Rscript scripts/run_pipeline.R --reparse-cache # rebuild fight statistics from cached HTML, then clean
 ```
 
-To build the report's model datasets and fit the model (research-question
-specific — run after the data pipeline, not part of it):
-
-```r
-source("scripts/striking_accuracy/make_data.R")
-source("scripts/striking_accuracy/fit_model.R")   # slow: compiles Stan, runs MCMC
-```
-
 ## Stages
 
 Each stage reads the previous stage's output and writes its own, so they
@@ -71,15 +56,6 @@ can also be run individually in order.
 | `01_parse_fight_tables.R` | Extract fight totals, round totals, and both significant-strike breakdowns from cached fight pages. | `data/raw/fight_statistics.csv` |
 | `02_clean_fight_data.R` | Build fighter-level fight and round records, join opponent counts and check totals. | `data/clean/fight_data.csv`, `data/clean/fight_round_data.csv` |
 | `run_pipeline.R` | Runs the core pipeline (00–02) end-to-end. | — |
-
-**Research-question steps** — under `scripts/striking_accuracy/`, run
-directly (not via `run_pipeline.R`). A new research question gets its own
-sibling subfolder rather than more numbered pipeline stages.
-
-| Script | Does | Output |
-|---|---|---|
-| `striking_accuracy/make_data.R` | Build the two model datasets the current report uses (striking accuracy + win-probability differentials). | `data/model/striking_df.{rds,csv}`, `data/model/win_perf_diffs_df.{rds,csv}` |
-| `striking_accuracy/fit_model.R` | Fit + cache the hierarchical Bayesian striking-accuracy model (prior-only and full posterior). **Slow** (compiles Stan, runs MCMC). | `models/fits/fit_prior_acc.rds`, `models/fits/fit_acc_model.rds` |
 
 ## How the scrapers stay fast (incremental caching)
 
@@ -147,9 +123,5 @@ the published counts.
 - The fighter table (`01_`) is built independently and is **not** joined
   into the fight data by default; it's available for analyses that need
   physical attributes (height/reach/stance/age).
-- `striking_accuracy/make_data.R` standardizes all four performance
-  differentials (significant strikes, knockdowns, takedowns, control time)
-  with `scale()`, so RQ1 coefficients are per-1-SD.
-- Fitted model objects are generated and stored locally because they can
-  embed machine-specific file paths and may exceed GitHub's file-size
-  limit. See `models/fits/README.md`.
+- The previous class project's modeling scripts and fitted models are
+  described in [`archive/class-project/README.md`](../archive/class-project/README.md).

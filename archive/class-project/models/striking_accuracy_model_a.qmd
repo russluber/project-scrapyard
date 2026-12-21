@@ -1,0 +1,949 @@
+---
+title: "Bayesian Hierarchical Striking Accuracy Model"
+author: "Russel Luber"
+format: html
+editor: visual
+---
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse) # data wrangling + ggplot2
+  library(here) # folder management + file i/o
+  library(brms) # model specification and fitting
+  library(bayesplot) # diagnostic and posterior plots
+  library(posterior) # work with draws, Rhat, ESS, summaries
+  library(loo) # PSIS-LOO, WAIC, model comparison
+  library(tidybayes) # tidyverse-friendly posterior wrangling
+})
+```
+
+## Bayesian Workflow
+
+The \[Bayesian Workflow\](<https://arxiv.org/abs/2011.01808>) is an iterative process of conducting Bayesian inference. It can be roughly divided into 8 stages to cycle through.
+
+::: {.callout-tip title="The Bayesian Workflow"}
+1.  **Conceptual model building**: Translate domain knowledge into statistical assumptions.
+2.  **Prior predictive simulation**: Check if priors generate reasonable data.
+3.  **Computational implementation**: Code the model and ensure it runs.
+4.  **Fitting and diagnostics**: Estimate parameters and check convergence.
+5.  **Model evaluation**: Assess model fit using posterior predictive checks.
+6.  **Model comparison**: Compare alternative models systematically.
+7.  **Model expansion or simplification**: Iterate based on findings.
+8.  **Decision analysis**: Use the model for predictions or decisions.
+:::
+
+### Data Exploration
+
+Load in the data.
+
+```{r}
+df <- read_rds(here("data", "model", "striking_df.rds"))
+```
+
+Get a glimpse of the dataset.
+
+```{r}
+glimpse(df)
+```
+
+```{r}
+summary(df$sig_strikes_landed)
+```
+
+```{r}
+summary(df$sig_strikes_thrown)
+```
+
+Plot the data.
+
+```{r}
+# Put this into R folder at root where theme plot styling is (see README.md)
+library(ggplot2)
+
+theme_striking <- function(base_size = 11, base_family = "sans") {
+  theme_minimal(base_size = base_size, base_family = base_family) +
+    theme(
+      # Titles
+      plot.title = element_text(
+        face = "bold",
+        hjust = 0,
+        size = base_size + 2
+      ),
+      plot.subtitle = element_text(
+        hjust = 0,
+        size = base_size
+      ),
+      plot.caption = element_text(
+        hjust = 1,
+        size  = base_size - 2,
+        color = "grey40"
+      ),
+      
+      # Axes
+      axis.title.x = element_text(
+        margin = margin(t = 8),
+        face   = "bold"
+      ),
+      axis.title.y = element_text(
+        margin = margin(r = 8),
+        face   = "bold"
+      ),
+      axis.text.x = element_text(
+        size  = base_size - 1,
+        angle = 0,
+        vjust = 1
+      ),
+      axis.text.y = element_text(
+        size = base_size - 1
+      ),
+      
+      # Grid lines: a bit lighter since striking plots can be busy
+      panel.grid.major.x = element_line(linewidth = 0.25),
+      panel.grid.major.y = element_line(linewidth = 0.25),
+      panel.grid.minor   = element_blank(),
+      
+      # Facet strips
+      strip.background = element_rect(
+        fill  = "grey90",
+        color = "grey70",
+        linewidth = 0.5
+      ),
+      strip.text = element_text(
+        face = "bold",
+        size = base_size - 1
+      ),
+      
+      # Legend
+      legend.position = "right",
+      legend.title    = element_text(face = "bold"),
+      legend.text     = element_text(size = base_size - 1),
+      
+      # Margins
+      plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+    )
+}
+```
+
+```{r}
+sig_strike_acc_hist <- df %>%
+  mutate(sig_strike_acc = sig_strikes_landed / sig_strikes_thrown) %>%
+  ggplot(aes(x = sig_strike_acc)) +
+  geom_histogram(binwidth = 0.05, fill = "firebrick", color = "white") +
+  labs(
+    title = "Distribution of Signficant Strike Accuracy",
+    x = "Significant Strike Accuracy",
+    y = "Count"
+  ) +
+  theme_striking()
+
+sig_strike_acc_hist
+```
+
+## Model A
+
+### Model Building
+
+Let's start with a Bayesian hierarchical model with partial pooling. The simplest model we can make with this data is a Binomial model.
+
+#### Data
+
+For each fighter-fight observation $i$, we have:
+
+-   $y_i = \text{significant strikes landed}$
+
+-   $n_i = \text{signficant strikes thrown}$
+
+-   $f[i] = \text{fighter ID for fighter i}$
+
+We observe a set of binomial outcomes for each fighter.
+
+#### Likelihood
+
+Each data point is modeled as:
+
+$$
+y_i \sim \text{Binomial}(n_i, p_{f_[i]})
+$$
+
+Where:
+
+-   $p_{f[i]}$ is fighter $i$'s true underlying (significant) striking accuracy.
+
+-   Each fighter $f$ has a true striking accuracy $p_f$, and every fight they appear in uses that same parameter.
+
+#### Fighter-level Model (Partial Pooling)
+
+We model fighter striking accuracy on the logit scale:
+
+$$
+\text{logit}(p_{f}) = \theta_{f}
+$$
+
+Each fighter's logit-accuracy is drawn from a population distribution:
+
+#### Prior
+
+$$
+\theta_{f} \sim \mathcal{N}(\mu, \sigma^2)
+$$
+
+Interpretation:
+
+-   $\theta_{f}$: fighter-specific latent striking accuracy.
+
+-   $\mu$: population mean striking accuracy (logit scale).
+
+-   $\sigma$: between-fighter variability in striking accuracy.
+
+#### Hyperpriors
+
+We place weakly-informative priors on the population parameters:
+
+Population mean:
+
+$$
+\mu \sim  \mathcal{N}(0, 3^2)
+$$
+
+Population standard deviation:
+
+$$
+\sigma \sim \text{HalfNormal}(1)
+$$
+
+#### Posterior
+
+The full posterior distribution is:
+
+$$
+P\Big(\{p_f\}, \{\theta_f\}, \mu, \sigma \mid \{y_i, n_i\}\Big)
+$$
+
+Typically summarized as:
+
+-   Fighter-level posteriors for accuracy:
+
+$$
+P(p_f \mid y, n)
+$$
+
+-   Population-level posterior:
+
+$$
+P(\mu, \sigma \mid y, n)
+$$
+
+With all that in mind, let's specify the model.
+
+```{r}
+formula_a <- bf(
+  sig_strikes_landed | trials(sig_strikes_thrown) ~ 1 + (1 | fighter_id)
+)
+
+mu0 <- qlogis(0.4)
+
+priors_a <- c(
+  set_prior(paste0("normal(", mu0, ", 1)"), class = "Intercept"),
+  set_prior("normal(0, 0.3)", class = "sd", group = "fighter_id")
+)
+```
+
+### Prior Predictive Simulation
+
+Let's see if our priors look realistic. Do the priors generate reasonable data?
+
+```{r}
+fit_prior_a <- brm(
+  formula = formula_a,
+  data = df,
+  family = binomial(),
+  prior = priors_a,
+  sample_prior = "only",
+  iter = 1000,
+  chains = 2,
+  cores = 2,
+  seed = 1738
+)
+```
+
+```{r}
+theta_prior <- posterior_linpred(fit_prior_a, dpar = "mu", transform = FALSE)
+p_prior <- plogis(theta_prior)
+
+as_tibble(p_prior) |>
+  pivot_longer(everything(), values_to = "p") |>
+  ggplot(aes(x = p)) +
+  geom_histogram(binwidth = 0.02)
+
+```
+
+### Computational Implementation: Fit the Model
+
+```{r}
+fit_a <- brm(
+  formula = formula_a,
+  data = df,
+  family = binomial(),
+  prior = priors_a,
+  sample_prior = "yes",
+  iter = 2000,
+  warmup = 1000,
+  chains = 4,
+  cores = 4,
+  backend = getOption("brms.backend"),
+  seed = 1738,
+  control = list(adapt_delta = 0.95)
+)
+```
+
+### Fitting and Diagnostics
+
+```{r}
+summary(fit_a)
+```
+
+```{r}
+mcmc_plot(fit_a, type = "trace", variable=c("b_Intercept"))
+```
+
+```{r}
+mcmc_plot(fit_a, type = "trace", variable=c("sd_fighter_id__Intercept"))
+```
+
+```{r}
+posterior <- as.array(fit_a)
+bayesplot::mcmc_trace(posterior, pars = c("b_Intercept", "sd_fighter_id__Intercept"))
+```
+
+### Model Evaluation: Posterior Predictive Check
+
+```{r}
+pp_check(fit_a, ndraws = 50)
+```
+
+```{r}
+# 1. Posterior predictive draws of landed strikes
+y_rep <- posterior_predict(fit_a)
+
+# 2. Convert both observed and replicated to accuracy
+acc_obs <- df$sig_strikes_landed / df$sig_strikes_thrown
+acc_rep <- sweep(y_rep, 2, df$sig_strikes_thrown, "/")
+
+# 3. Put into tidy format for plotting
+library(tidybayes)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+# Take (say) 50 posterior draws for clearer overlay
+acc_rep_tidy <- as_tibble(acc_rep) |>
+  slice_sample(n = 50) |>
+  mutate(draw = row_number()) |>
+  pivot_longer(cols = -draw, values_to = "acc")
+
+# 4. Plot observed vs replicated accuracy distributions
+ggplot() +
+  geom_density(data = data.frame(acc = acc_obs),
+               aes(x = acc), color = "black", size = 1) +
+  geom_density(data = acc_rep_tidy,
+               aes(x = acc, group = draw),
+               alpha = 0.1, color = "skyblue") +
+  labs(
+    title = "Posterior Predictive Check: Strike Accuracy",
+    x = "Accuracy (landed / thrown)",
+    y = "Density",
+    caption = "Black = observed; Blue = 50 posterior predictive draws"
+  )
+```
+
+Posterior predictive checks say:
+
+> The model fits landed strikes well (good). But the model **underfits the variability in strike accuracy** (bad).
+
+Now let's try to add fight-level random effect.
+
+## Model B
+
+### Model Building
+
+```{r}
+formula_b <- bf(
+  sig_strikes_landed | trials(sig_strikes_thrown) ~ 
+    1 + (1 | fighter_id) + (1 | fight_id)
+)
+
+mu0 <- qlogis(0.4)
+
+priors_b <- c(
+  # population mean accuracy
+  set_prior(paste0("normal(", mu0, ", 1)"), class = "Intercept"),
+  
+  # fighter-to-fighter variation (same as before)
+  set_prior("normal(0, 0.3)", class = "sd", group = "fighter_id"),
+  
+  # fight-to-fight extra noise: allow moderate variation
+  set_prior("normal(0, 0.5)", class = "sd", group = "fight_id")
+)
+
+```
+
+```{r}
+library(DiagrammeR)
+
+grViz("
+digraph model_b {
+  graph [rankdir = LR]
+
+  # default node style
+  node [shape = circle, fontsize = 12]
+
+  # hyperparameters
+  mu      [label = 'mu\n(pop mean, logit)']
+  sigma_f [label = 'sigma_f\n(sd fighter)']
+  sigma_g [label = 'sigma_fight\n(sd fight)']
+
+  # latent variables
+  theta_f [label = 'theta_f\nfighter skill']
+  u_i     [label = 'u_i\nfight effect']
+  p_i     [label = 'p_i\nfight accuracy']
+
+  # observed data
+  y_i     [label = 'y_i\nstrikes landed', shape = box,
+           style = filled, fillcolor = 'gray90']
+
+  # arrows
+  mu      -> theta_f
+  sigma_f -> theta_f
+
+  theta_f -> p_i
+
+  sigma_g -> u_i
+  u_i     -> p_i
+
+  p_i     -> y_i
+
+  # fighter plate
+  subgraph cluster_fighter {
+    label = 'fighters f = 1, ... , F'
+    style = 'dashed'
+    theta_f
+  }
+
+  # fight plate
+  subgraph cluster_fight {
+    label = 'fights i = 1, ..., N'
+    style = 'dashed'
+    u_i
+    p_i
+    y_i
+  }
+}
+")
+```
+
+-   `mu` = population mean on logit scale (your `b_Intercept`).
+
+-   `sigma_f` = `sd_fighter_id__Intercept` (how fighters vary).
+
+-   `sigma_fight` = `sd_fight_id__Intercept` (how fights vary).
+
+-   `theta_f` = fighter skill.
+
+-   `u_i` = fight specific bump.
+
+-   `p_i` = fight level accuracy.
+
+-   `y_i` = observed significant strikes landed.
+
+```{r}
+library(DiagrammeR)
+
+grViz("
+digraph model_b {
+  graph [rankdir = LR]
+
+  node [shape = circle, fontsize = 12]
+
+  # hyperparameters with nicer layout
+  mu [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>μ</B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>population mean (logit)</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  sigma_f [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>σ<SUB>f</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>sd fighter</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  sigma_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>σ<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>sd fight</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  # latent variables
+  theta_f [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>θ<SUB>f</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>fighter skill</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  u_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>u<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>fight effect</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  p_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>p<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>fight accuracy</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  # observed data
+  y_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>y<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>strikes landed</FONT></TD></TR>
+    </TABLE>
+  >,
+  shape=box, style=filled, fillcolor='gray90'];
+
+  # edges
+  mu      -> theta_f
+  sigma_f -> theta_f
+
+  theta_f -> p_i
+
+  sigma_i -> u_i
+  u_i     -> p_i
+
+  p_i     -> y_i
+
+  # fighter plate
+  subgraph cluster_fighter {
+    label = 'fighters f = 1, ... , F'
+    style = 'dashed'
+    theta_f
+  }
+
+  # fight plate
+  subgraph cluster_fight {
+    label = 'fights i = 1, ... , N'
+    style = 'dashed'
+    u_i
+    p_i
+    y_i
+  }
+}
+")
+
+```
+
+```{r, fig.width=6, fig.height=9, out.width="80%"}
+library(DiagrammeR)
+
+grViz("
+digraph model_b {
+  graph [rankdir = TB]   // top to bottom
+
+  node [shape = circle, fontsize = 12]
+
+  # hyperparameters with nicer layout
+  mu [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>μ</B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>population mean (logit)</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  sigma_f [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>σ<SUB>f</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>sd fighter</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  sigma_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>σ<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>sd fight</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  # latent variables
+  theta_f [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>θ<SUB>f</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>fighter skill</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  u_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>u<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>fight effect</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  p_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>p<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>fight accuracy</FONT></TD></TR>
+    </TABLE>
+  >];
+
+  # observed data
+  y_i [label=<
+    <TABLE BORDER='0' CELLBORDER='0' CELLPADDING='2'>
+      <TR><TD><B>y<SUB>i</SUB></B></TD></TR>
+      <TR><TD><FONT POINT-SIZE='10'>strikes landed</FONT></TD></TR>
+    </TABLE>
+  >,
+  shape=box, style=filled, fillcolor='gray90'];
+
+  # edges
+  mu      -> theta_f
+  sigma_f -> theta_f
+
+  theta_f -> p_i
+
+  sigma_i -> u_i
+  u_i     -> p_i
+
+  p_i     -> y_i
+
+  # fighter plate
+  subgraph cluster_fighter {
+    label = 'fighters f = 1, ... , F'
+    style = 'dashed'
+    theta_f
+  }
+
+  # fight plate
+  subgraph cluster_fight {
+    label = 'fights i = 1, ... , N'
+    style = 'dashed'
+    u_i
+    p_i
+    y_i
+  }
+}
+")
+
+```
+
+### Prior Predictive Check
+
+```{r}
+fit_prior_b <- brm(
+  formula = formula_b,
+  data = df,
+  family = binomial(),
+  prior = priors_b,
+  sample_prior = "only",
+  iter = 1000,
+  chains = 2,
+  cores = 2,
+  backend = getOption("brms.backend"),
+  seed = 1738
+)
+```
+
+```{r}
+y_prior_b <- posterior_predict(fit_prior_b)
+prior_acc_b <- sweep(y_prior_b, 2, df$sig_strikes_thrown, "/")
+
+as_tibble(prior_acc_b) |>
+  pivot_longer(everything(), values_to = "acc") |>
+  ggplot(aes(x = acc)) +
+  geom_histogram(binwidth = 0.02) +
+  labs(
+    title = "Prior predictive distribution of strike accuracy (model with fight RE)",
+    x = "Accuracy (landed / thrown)",
+    y = "Count across draws and fights"
+  )
+```
+
+```{r}
+# Fighter-level prior for Model B
+theta_prior_b <- posterior_linpred(
+  fit_prior_b,
+  dpar = "mu",
+  transform = FALSE   # keep on logit scale
+)
+
+p_prior_b <- plogis(theta_prior_b)
+
+as_tibble(p_prior_b) |>
+  pivot_longer(everything(), values_to = "p") |>
+  ggplot(aes(x = p)) +
+  geom_histogram(binwidth = 0.02) +
+  labs(
+    title = "Prior for fighter true accuracy p_f (Model B)",
+    x = "p_f",
+    y = "Count"
+  )
+
+```
+
+```{r}
+# Prior draws for parameters
+prior_draws_b <- as_draws_df(fit_prior_b)
+
+prior_draws_b |>
+  transmute(p_alpha = plogis(b_Intercept)) |>
+  ggplot(aes(x = p_alpha)) +
+  geom_density(fill = "firebrick", alpha = 0.5) +
+  labs(
+    title = "Prior for league-wide strike accuracy (baseline p)",
+    x = "Baseline accuracy p",
+    y = "Density"
+  ) +
+  coord_cartesian(xlim = c(0, 1)) +
+  theme_minimal(base_size = 14)
+```
+
+### Computational Implementation: Fit the Model
+
+```{r}
+fit_b <- brm(
+  formula = formula_b,
+  data = df,
+  family = binomial(),
+  prior = priors_b,
+  sample_prior = "yes",
+  iter = 2000,
+  warmup = 1000,
+  chains = 4,
+  cores = 4,
+  backend = getOption("brms.backend"),
+  seed = 1738,
+  control = list(adapt_delta = 0.95)
+)
+```
+
+### Fitting and Diagnostics
+
+```{r}
+summary(fit_b)
+```
+
+### Posterior Predictive Check
+
+```{r}
+# Posterior predictive draws
+y_rep_b <- posterior_predict(fit_b)
+
+# Convert to accuracies
+acc_obs <- df$sig_strikes_landed / df$sig_strikes_thrown
+acc_rep_b <- sweep(y_rep_b, 2, df$sig_strikes_thrown, "/")
+
+# Tidy sample of 50 draws
+acc_rep_tidy_b <- as_tibble(acc_rep_b) |>
+  slice_sample(n = 50) |>
+  mutate(draw = row_number()) |>
+  pivot_longer(cols = -draw, values_to = "acc")
+
+# Plot
+ggplot() +
+  geom_density(data = data.frame(acc = acc_obs),
+               aes(x = acc), color = "black", size = 1) +
+  geom_density(data = acc_rep_tidy_b,
+               aes(x = acc, group = draw),
+               alpha = 0.1, color = "skyblue") +
+  labs(
+    title = "PPC: Strike Accuracy (Model B)",
+    x = "Accuracy (landed / thrown)",
+    y = "Density"
+  )
+
+```
+
+That's a really good fit!
+
+### Model Summary
+
+```{r}
+library(tidybayes)
+library(dplyr)
+
+fighter_draws_b <- fit_b |>
+  spread_draws(
+    b_Intercept,
+    r_fighter_id[fighter_id, coef]   # coef is the name for the 2nd index
+  ) |>
+  filter(coef == "Intercept") |>
+  mutate(
+    theta_f = b_Intercept + r_fighter_id,
+    p_f = plogis(theta_f)
+  )
+```
+
+```{r}
+fighter_summary_b <- fighter_draws_b |>
+  group_by(fighter_id) |>
+  mean_qi(
+    p_f,
+    .width = c(0.79, 0.94)
+  )
+
+head(fighter_summary_b)
+```
+
+```{r}
+top_fighters <- fighter_summary_b |>
+  arrange(desc(p_f)) |>
+  slice_head(n = 20)
+
+top_fighters
+```
+
+```{r}
+fighter_summary_b |>
+  ggplot(aes(x = p_f)) +
+  geom_histogram(binwidth = 0.02) +
+  labs(
+    title = "Posterior distribution of fighter true striking accuracy",
+    x = "p_f (fighter level)",
+    y = "Number of fighters"
+  )
+```
+
+```{r}
+fighter_lookup <- df %>%
+  distinct(fighter_id, fighter)
+
+fighter_summary_named <- fighter_summary_b %>%
+  left_join(fighter_lookup, by = "fighter_id")
+
+```
+
+```{r}
+library(forcats)
+library(ggplot2)
+library(dplyr)
+
+top_fighters <- fighter_summary_named %>%
+  filter(.width == 0.94) %>%          # use your 94 CI rows
+  arrange(desc(p_f)) %>%
+  slice_head(n = 20) %>%
+  mutate(fighter = fct_reorder(fighter, p_f))
+
+ggplot(top_fighters, aes(x = fighter, y = p_f)) +
+  geom_errorbar(aes(ymin = .lower, ymax = .upper), width = 0) +
+  geom_point(size = 2) +
+  coord_flip() +
+  labs(
+    title = "Top Fighters by Posterior Striking Accuracy",
+    x = "Fighter",
+    y = "True striking accuracy p_f (94% CI)"
+  )
+
+```
+
+```{r}
+set.seed(42)
+
+random_fighters <- fighter_summary_named %>%
+  filter(.width == 0.94) %>%
+  distinct(fighter_id, fighter) %>%
+  slice_sample(n = 20)
+```
+
+```{r}
+random_fighter_summary <- fighter_summary_named %>%
+  filter(
+    fighter_id %in% random_fighters$fighter_id,
+    .width == 0.94
+  ) %>%
+  mutate(fighter = fct_reorder(fighter, p_f))
+```
+
+```{r}
+ggplot(random_fighter_summary,
+       aes(x = fighter, y = p_f)) +
+  geom_errorbar(aes(ymin = .lower, ymax = .upper), width = 0) +
+  geom_point(size = 2) +
+  coord_flip() +
+  labs(
+    title = "Random Sample of Fighters\nPosterior True Striking Accuracy (94% CI)",
+    x = "Fighter",
+    y = "True accuracy p_f"
+  )
+```
+
+### Model Comparison
+
+```{r}
+loo_a <- loo(fit_a)
+loo_b <- loo(fit_b)
+loo_compare(loo_a, loo_b)
+```
+
+Model B \> Model A
+
+-   By a fucking million miles.
+
+Model B incorporates both fighter-level skill differences and fight-to-fight variability, and it fits the data extremely well. Posterior predictive checks show that this model accurately reproduces the observed distribution of significant strike accuracy, unlike Model A, which underfit the variability. The model estimates the population-average true striking accuracy to be about **44 percent**, with substantial variation both **between fighters** (SD ≈ 0.39 on the logit scale) and **between fights** (SD ≈ 0.42). The fight-level variation turns out to be just as large as fighter-level variation, confirming that accuracy fluctuates considerably from fight to fight beyond binomial noise. Convergence diagnostics are clean (Rhat ≈ 1.00), and LOO cross-validation shows extremly strong evidence in favor of Model B (an elpd improvement of **\~11,362** over Model A). The resulting fighter-level posterior estimates are stable, interpretable, and sensible, providing shrinkage-adjusted estimates of each fighter’s true underlying striking accuracy.
+
+```{r}
+library(brms)
+library(dplyr)
+library(knitr)
+
+hyper_raw <- posterior_summary(
+  fit_b,
+  variable = c("b_Intercept",
+               "sd_fighter_id__Intercept",
+               "sd_fight_id__Intercept"),
+  probs = c(0.025, 0.975)
+)
+
+hyper_tbl <- hyper_raw %>%
+  as.data.frame() %>%
+  mutate(
+    Parameter = c(
+      "Population intercept (logit)",
+      "SD fighter effect (logit)",
+      "SD fight effect (logit)"
+    )
+  ) %>%
+  transmute(
+    Parameter,
+    Mean    = round(Estimate,  3),
+    SD      = round(Est.Error, 3),
+    `2.5%`  = round(Q2.5,      3),
+    `97.5%` = round(Q97.5,     3)
+  )
+
+kable(
+  hyper_tbl,
+  caption = "Posterior summaries for key Model B hyperparameters."
+)
+```
+
+`b_Intercept`: average UFC striking accuracy.
+
+`sd_fighter_id__Intercept`: how much true accuracy varies between fighters.
+
+`sd_fight_id__Intercept`: how much accuracy fluctuates from fight to fight, above and beyond skill.
+
+Save important stuff:
+
+```{r}
+# out_dir <- here("models", "fits")
+# dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+# 
+# 
+# saveRDS(fit_prior_b, here("models", "fits", "fit_prior_b.rds"))
+# saveRDS(fit_b, here("models", "fits", "fit_b.rds"))
+```
