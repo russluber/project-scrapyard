@@ -2,6 +2,7 @@
     "recommendations": [
         "reditorsupport.r",
         "quarto.quarto",
+        "alfontal.rmd-notebooks-vscode",
         "ms-toolsai.jupyter"
     ]
 }

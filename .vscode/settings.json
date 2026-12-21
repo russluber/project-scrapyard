@@ -1,7 +1,11 @@
 {
-    "r.rterm.option": [
+    "r.consoleArgs": [
         "--no-save",
         "--no-restore"
     ],
-    "r.plot.backend": "auto"
+    "r.plot.backend": "auto",
+    "workbench.editorAssociations": {
+        "*.[Rr]md": "rmd-notebooks-vscode-notebook",
+        "*.qmd": "rmd-notebooks-vscode-notebook"
+    }
 }

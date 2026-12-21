@@ -1,6 +1,6 @@
 # Development in VS Code
 
-Open the project root in VS Code and install the recommended R and Quarto extensions when prompted. The environment was initialized using R 4.5.3, Rtools45 (Windows), Quarto 1.7.32 and CmdStan 2.38.0.
+Open the project root in VS Code and install the recommended extensions when prompted. The environment was initialized using R 4.5.3, Rtools45 (Windows), Quarto 1.7.32 and CmdStan 2.38.0.
 
 ## R packages
 
@@ -20,7 +20,7 @@ CmdStan and the R compiler toolchain are installed separately from the R package
 ## Scripts and notebooks
 
 - Use **Ctrl+Enter** to run selected R code in the interactive R terminal.
-- Use Quarto (`.qmd`) for new exploratory notebooks and reports. The Quarto extension provides commands for running R code cells and rendering an HTML or PDF preview.
+- Use Quarto (`.qmd`) for new exploratory notebooks and reports. Workspace settings open `.qmd` and `.Rmd` files in Rmd Notebooks, which provides inline chunk output. Use Quarto to render HTML or PDF reports.
 - Existing R Markdown (`.Rmd`) documents can also be edited and rendered. Run `quarto preview eda/eda.Rmd` from the project root.
 - Render individual documents to keep exploratory and report workflows independent. Quarto runs their R code with the project root as the execution directory.
 
