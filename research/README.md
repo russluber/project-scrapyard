@@ -1,23 +1,14 @@
 # Research
 
-Use one directory per research question or related group of questions.
-Keep the analysis code, notebooks, and research-specific outputs together.
+Scrapyard's research examines UFC fighter performance using the shared
+[fight and round datasets](../data/README.md). These datasets include
+significant strikes by target and position, alongside other striking and
+grappling statistics.
 
-```text
-research/
-└── <research-topic>/
-    ├── README.md
-    ├── analysis.qmd
-    ├── scripts/
-    └── results/
-```
+Research projects are organized by topic, with exploratory notebooks,
+analysis code, statistical models, and curated findings associated with each
+research question.
 
-Create files and subdirectories as a project needs them. Use the shared
-datasets in [`data/`](../data/README.md) and access them with
-`here::here("data", "clean", "fight_data.csv")`, for example.
-Record the dataset snapshot (event date and repository commit) used for
-each analysis in its notebook or README.
-
-Use the root renv environment and Quarto configuration. Generated results
-stay local by default, with curated outputs added to Git deliberately
-after checking them for machine-specific paths.
+The current research program is under development. Earlier work on fight
+outcomes and significant-strike accuracy is available in the
+[class-project archive](../archive/class-project/README.md).
