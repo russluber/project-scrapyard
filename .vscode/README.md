@@ -1,6 +1,6 @@
 # Development in VS Code
 
-Open the project root in VS Code and install the recommended extensions when prompted. The active environment uses R 4.6.2, Rtools45 (Windows), Quarto 1.7.32 and CmdStan 2.38.0. The earlier R 4.5.3 environment is recorded in [the class-project archive](../archive/class-project/README.md).
+Open the project root in VS Code and install the recommended extensions when prompted. The active environment uses R 4.6.2, Rtools45 (Windows), Quarto 1.7.32 and CmdStan 2.40.0. The earlier R 4.5.3 environment is recorded in [the class-project archive](../archive/class-project/README.md).
 
 ## R packages
 
@@ -15,7 +15,15 @@ renv::status()
 
 To add a package, run `pak::pkg_install("package-name", upgrade = FALSE)`, add the package to `Imports` in `DESCRIPTION`, and run `renv::snapshot()` after verifying the change. Commit the manifest and updated lockfile together.
 
-CmdStan and the R compiler toolchain are installed separately from the R packages. Check them with `cmdstanr::cmdstan_path()` and `cmdstanr::check_cmdstan_toolchain()`. On Windows, use the Rtools version matching your R installation.
+CmdStan and the C++ compiler toolchain are installed separately from the R packages. After restoring the R package library on a new machine, install the tested CmdStan version if it is missing.
+
+```r
+cmdstanr::check_cmdstan_toolchain()
+cmdstanr::install_cmdstan(version = "2.40.0", cores = 2)
+cmdstanr::cmdstan_version()
+```
+
+On Windows, use the Rtools version matching your R installation. Scrapyard's package lockfile records the CmdStanR 1.0.0 release, and its project profile selects the CmdStan backend for brms.
 
 ## Scripts and notebooks
 

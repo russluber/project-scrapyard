@@ -44,6 +44,23 @@ the pre-reorganization environment. Run `renv::restore()` from this folder
 to recreate the archived library if needed. The `.here` marker lets the
 archived source resolve its original paths within this directory.
 
+CmdStan 2.38.0 was the backend available at the time of archiving.
+CmdStan installations are managed separately from renv, so a newer
+installation can be selected automatically. When rerunning the archived
+models, select the earlier CmdStan installation explicitly.
+
+```r
+cmdstanr::set_cmdstan_path(file.path(
+  dirname(cmdstanr::cmdstan_path()), "cmdstan-2.38.0"
+))
+```
+
+If that version is missing, install it with
+`cmdstanr::install_cmdstan(version = "2.38.0")`. The archived lockfile
+records the older CmdStanR revision. CmdStanR 1.0 changed model compilation
+and saved model objects, so use the archived R environment when revisiting
+the earlier fits.
+
 The original model datasets have been preserved. A local copy of the clean
 fight dataset from the December 12, 2026 snapshot is also available in
 `data/clean/fight_data.csv`. This is the pre-reorganization input snapshot.

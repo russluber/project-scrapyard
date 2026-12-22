@@ -33,6 +33,8 @@ data/clean/**
 .cmdstanr/
 cmdstan-*/
 *.hpp
+.*.cmdstanr.json
+/research/**/*.exe
 
 # === OS/editor junk ===
 .DS_Store
